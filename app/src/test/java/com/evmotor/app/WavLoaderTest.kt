@@ -12,15 +12,15 @@ import kotlin.math.sin
 class WavLoaderTest {
 
     @Test
-    fun decodeBytes_parses16BitMonoWav() {
-        val wav = buildTestWav(sampleRate = 32000, channels = 1, bitsPerSample = 16, frames = 640)
+    fun decodeBytes_parses16BitMonoWavAndTrimsSeamlessOverlap() {
+        val wav = buildTestWav(sampleRate = 32000, channels = 1, bitsPerSample = 16, frames = 1200)
         val decoded = WavLoader.decodeBytes(wav, loopable = true)
 
         assertEquals(32000, decoded.sampleRate)
         assertEquals(16, decoded.bitsPerSample)
-        assertEquals(640, decoded.samples.size)
+        assertEquals(1000, decoded.samples.size) // 1200 - (1200 / 6) overlap-add trim
         val peak = decoded.samples.maxOf { abs(it) }
-        assertTrue("Expected non-zero normalized peak, got $peak", peak in 0.5f..1.0f)
+        assertTrue("Expected non-zero RMS-normalized peak, got $peak", peak in 0.25f..1.0f)
     }
 
     @Test
@@ -32,7 +32,7 @@ class WavLoaderTest {
         assertEquals(8, decoded.bitsPerSample)
         assertEquals(512, decoded.samples.size)
         val peak = decoded.samples.maxOf { abs(it) }
-        assertTrue("Expected audible normalized peak, got $peak", peak > 0.4f)
+        assertTrue("Expected audible RMS-normalized peak, got $peak", peak > 0.25f)
     }
 
     private fun buildTestWav(

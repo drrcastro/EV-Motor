@@ -13,8 +13,10 @@
   "exhaustPopIntensity": 0.65,
   "deHissCutoffHz": 7200,
   "onLoad": [
-    {"rpm": 1200, "file": "on/1200.wav"},
-    {"rpm": 4800, "file": "on/4800.wav"}
+    {"rpm": 1100, "file": "on/1200.wav"},
+    {"rpm": 2600, "file": "on/4800.wav"}
   ],
-  "offLoad": []
+  "offLoad": [
+    {"rpm": 1100, "file": "on/1200.wav"}
+  ]
 }

@@ -10,6 +10,7 @@ import com.evmotor.app.audio.SoundPackRepository
 import com.evmotor.app.audio.SoundPackSource
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
+import com.evmotor.app.model.ExhaustMode
 import com.evmotor.app.model.ShifterPosition
 import com.evmotor.app.model.VehicleTelemetry
 import com.evmotor.app.obd.CanFrame
@@ -68,6 +69,9 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
 
     private val _masterVolume = MutableStateFlow(0.85f)
     val masterVolume: StateFlow<Float> = _masterVolume.asStateFlow()
+
+    private val _exhaustMode = MutableStateFlow(ExhaustMode.SPORT)
+    val exhaustMode: StateFlow<ExhaustMode> = _exhaustMode.asStateFlow()
 
     private val _speedScale = MutableStateFlow(LeafCanParser.DEFAULT_SPEED_SCALE)
     val speedScale: StateFlow<Float> = _speedScale.asStateFlow()
@@ -220,9 +224,15 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
         } else {
             audioPlayer.setProfile(_selectedProfile.value)
             audioPlayer.setVolume(_masterVolume.value)
+            physics.triggerEngineStart()
             audioPlayer.start()
             _isAudioRunning.value = true
         }
+    }
+
+    fun setExhaustMode(mode: ExhaustMode) {
+        _exhaustMode.value = mode
+        physics.setExhaustMode(mode)
     }
 
     fun setMasterVolume(volume: Float) {

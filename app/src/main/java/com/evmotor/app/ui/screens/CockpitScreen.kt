@@ -68,6 +68,7 @@ import com.evmotor.app.audio.SoundPackDescriptor
 import com.evmotor.app.audio.SoundPackSource
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
+import com.evmotor.app.model.ExhaustMode
 import com.evmotor.app.model.ShifterPosition
 import com.evmotor.app.obd.ObdConnectionState
 import com.evmotor.app.ui.theme.EvColors
@@ -89,6 +90,7 @@ fun CockpitScreen(
     canHz: Int,
     isAudioRunning: Boolean,
     masterVolume: Float,
+    exhaustMode: ExhaustMode,
     simThrottle: Float,
     simBrake: Float,
     simShifter: ShifterPosition,
@@ -99,6 +101,7 @@ fun CockpitScreen(
     onDismissImportMessage: () -> Unit,
     onToggleAudio: () -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onExhaustModeChange: (ExhaustMode) -> Unit,
     onToggleManualMode: (Boolean) -> Unit,
     onShiftUp: () -> Unit,
     onShiftDown: () -> Unit,
@@ -302,6 +305,45 @@ fun CockpitScreen(
                         color = EvColors.TextPrimary,
                         modifier = Modifier.width(44.dp)
                     )
+                }
+
+                // Exhaust Mode selector: Normal / Sport / Race
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Escape:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EvColors.TextMuted
+                    )
+                    ExhaustMode.entries.forEach { mode ->
+                        val active = mode == exhaustMode
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) EvColors.PrimaryOrange.copy(alpha = 0.2f) else EvColors.SurfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) EvColors.PrimaryOrange else EvColors.Border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onExhaustModeChange(mode) }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) EvColors.PrimaryOrange else EvColors.TextMuted
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

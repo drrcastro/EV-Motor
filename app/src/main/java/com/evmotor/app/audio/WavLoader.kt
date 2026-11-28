@@ -5,6 +5,9 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
 
 data class DecodedWav(
     val samples: FloatArray,
@@ -14,8 +17,8 @@ data class DecodedWav(
 
 /**
  * Decodes RIFF/WAVE streams (PCM 8/16/24-bit and IEEE Float 32-bit, mono or stereo)
- * into normalized mono [-1f, 1f] float loops with optional DC removal, loop edge smoothing,
- * and gentle de-hiss filtering for 8-bit clips.
+ * into RMS-matched mono [-1f, 1f] float loops with true overlap-add seamless looping
+ * and optional de-hiss filtering for 8-bit clips.
  */
 object WavLoader {
 
@@ -73,7 +76,6 @@ object WavLoader {
                     break
                 }
             }
-            // RIFF chunks are word-aligned (even byte boundary)
             pos = payloadStart + chunkSize + (chunkSize and 1)
         }
 
@@ -106,7 +108,7 @@ object WavLoader {
                     bitsPerSample == 24 -> {
                         val b0 = bytes[offset].toInt() and 0xFF
                         val b1 = bytes[offset + 1].toInt() and 0xFF
-                        val b2 = bytes[offset + 2].toInt() // signed high byte
+                        val b2 = bytes[offset + 2].toInt()
                         val signed24 = (b2 shl 16) or (b1 shl 8) or b0
                         signed24 / 8388608.0f
                     }
@@ -129,14 +131,16 @@ object WavLoader {
             applyGentleLowPass(mono, sampleRate, deHissCutoffHz)
         }
 
-        normalizeHealthyLevel(mono)
+        normalizeRms(mono, targetRms = 0.25f)
 
-        if (loopable && mono.size > 64) {
-            smoothLoopBoundary(mono)
+        val finalSamples = if (loopable && mono.size > 512) {
+            makeSeamlessLoop(mono)
+        } else {
+            mono
         }
 
         return DecodedWav(
-            samples = mono,
+            samples = finalSamples,
             sampleRate = sampleRate,
             bitsPerSample = bitsPerSample
         )
@@ -167,37 +171,51 @@ object WavLoader {
         }
     }
 
-    private fun normalizeHealthyLevel(samples: FloatArray) {
-        var peak = 0f
+    /**
+     * Equalizes perceptual loudness across RPM bands so crossfading between clips
+     * never dips or swells in volume, with soft saturation peak protection.
+     */
+    private fun normalizeRms(samples: FloatArray, targetRms: Float) {
+        var sumSq = 0.0
         for (s in samples) {
-            val a = abs(s)
+            sumSq += s.toDouble() * s.toDouble()
+        }
+        val rms = sqrt(sumSq / samples.size.toDouble()).toFloat()
+        if (rms <= 0.004f) return
+
+        val gain = (targetRms / rms).coerceIn(0.25f, 3.5f)
+        var peak = 0f
+        for (i in samples.indices) {
+            val scaled = samples[i] * gain
+            samples[i] = scaled
+            val a = abs(scaled)
             if (a > peak) peak = a
         }
-        if (peak > 0.01f && (peak < 0.55f || peak > 0.98f)) {
-            val gain = 0.85f / peak
+
+        if (peak > 0.94f) {
             for (i in samples.indices) {
-                samples[i] = (samples[i] * gain).coerceIn(-1f, 1f)
+                samples[i] = tanh(samples[i].toDouble()).toFloat().coerceIn(-0.98f, 0.98f)
             }
         }
     }
 
     /**
-     * If a loop clip wasn't cut at an exact zero-crossing, blend a tiny tail into the head
-     * so wrap-around is click-free.
+     * True overlap-add loop shortening: crossfades the tail into the head with equal-power
+     * cos/sin weights and trims the overlapped tail so it never plays twice or clicks.
      */
-    private fun smoothLoopBoundary(samples: FloatArray) {
-        val diff = abs(samples[0] - samples[samples.lastIndex])
-        if (diff <= 0.015f) return
-        val fadeLen = min(192, samples.size / 12)
-        if (fadeLen < 8) return
+    private fun makeSeamlessLoop(samples: FloatArray): FloatArray {
+        val fadeLen = min(2048, samples.size / 6)
+        if (fadeLen < 32) return samples
         val n = samples.size
+        val startTail = n - fadeLen
         for (i in 0 until fadeLen) {
             val t = i.toFloat() / fadeLen.toFloat()
-            val w = 0.5f - 0.5f * cos(t * PI.toFloat())
-            val head = samples[i]
-            val tail = samples[n - fadeLen + i]
-            samples[i] = tail * (1f - w) + head * w
+            val angle = t * (PI.toFloat() * 0.5f)
+            val tailWeight = cos(angle)
+            val headWeight = sin(angle)
+            samples[i] = samples[startTail + i] * tailWeight + samples[i] * headWeight
         }
+        return samples.copyOf(startTail)
     }
 
     private fun ascii4(bytes: ByteArray, offset: Int): String {

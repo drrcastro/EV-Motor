@@ -1,23 +1,24 @@
 package com.evmotor.app.audio
 
 import com.evmotor.app.model.EngineState
+import com.evmotor.app.model.ExhaustMode
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
  * Game-grade real-time stereo multi-sample engine audio processor (44.1 kHz).
  *
- * Features:
- * - Constant-power RPM band crossfading (cos/sin) with 4-point Hermite cubic resampling
- * - Dual On-Load (exhaust) / Off-Load (engine/intake) blending, or dynamic throttle-body
- *   low-pass shaping for single-layer packs
- * - Real throttle tip-in & redline one-shot overlays
- * - Overrun exhaust crackles/pops, shift-cut ignition dip, turbo spool & BOV flutter
- * - Subtle high-frequency stereo widening while keeping low-end centered
- *
- * Strictly zero-allocation inside [renderStereo].
+ * DSP v3 Chain (strictly zero-allocation inside [renderStereo]):
+ * 1. Constant-power RPM band crossfading (cos/sin) with 4-point Hermite cubic resampling
+ * 2. Dual On-Load / Off-Load mixing + starter crank synthesis + throttle tip-in & redline one-shots
+ * 3. Biquad Low-Shelf exhaust body boost (95 Hz) + Dynamic Resonant Throttle-Body LPF (Q=0.85)
+ * 4. DSG/DCT upshift bang & multi-pop overrun pops/bangs scheduler
+ * 5. Turbo spool + BOV flutter
+ * 6. Stereo cabin/exhaust early-reflection reverb + soft limiter
  */
 class SampleBankAudioEngine(
     val sampleRate: Int = DEFAULT_SAMPLE_RATE
@@ -43,20 +44,45 @@ class SampleBankAudioEngine(
     private var redlineMix = 0f
     private var prevThrottle = 0f
     private var prevBoost = 0f
+    private var prevShiftCut = false
     private var bovEnvelope = 0f
-    private var popEnvelope = 0f
     private var lastPopTrigger = 0f
 
-    private var lp1 = 0f
-    private var lp2 = 0f
+    // Starter crank oscillators
+    private var starterWhirPhase = 0.0
+    private var starterChugPhase = 0.0
+
+    // DSG shift bang state
+    private var dsgBangLeft = 0
+    private var dsgBangTotal = 1
+    private var dsgBangPhase = 0.0
+
+    // Multi-pop overrun scheduler (primitive fields, zero allocation)
+    private var popsQueued = 0
+    private var popDelaySamples = 0
+    private var popBurstLeft = 0
+    private var popBurstTotal = 1
+    private var popBurstPhase = 0.0
+
+    // Biquad 1: Low-Shelf 95 Hz (Direct Form II Transposed)
+    private var lsB0 = 1f; private var lsB1 = 0f; private var lsB2 = 0f
+    private var lsA1 = 0f; private var lsA2 = 0f
+    private var lsZ1 = 0f; private var lsZ2 = 0f
+
+    // Biquad 2: Dynamic Resonant Throttle-Body Low-Pass
+    private var lpB0 = 1f; private var lpB1 = 0f; private var lpB2 = 0f
+    private var lpA1 = 0f; private var lpA2 = 0f
+    private var lpZ1 = 0f; private var lpZ2 = 0f
+
     private var noiseLp = 0f
     private var turboPhase = 0.0
     private var rngState = 0x2468ACE1
 
-    private val stereoDelayBuf = FloatArray(STEREO_DELAY_SAMPLES)
-    private var stereoDelayIdx = 0
-    private var stereoHpPrevIn = 0f
-    private var stereoHpPrevOut = 0f
+    // Stereo early-reflection buffer
+    private val reverbBuf = FloatArray(REVERB_BUF_SIZE)
+    private var reverbWriteIdx = 0
+    private var reverbLpL = 0f
+    private var reverbLpR = 0f
 
     fun reset() {
         onPhases.fill(0.0)
@@ -70,21 +96,24 @@ class SampleBankAudioEngine(
         redlinePhase = 0.0
         shiftCutGain = 1f
         redlineMix = 0f
+        prevShiftCut = false
         bovEnvelope = 0f
-        popEnvelope = 0f
         lastPopTrigger = 0f
-        lp1 = 0f
-        lp2 = 0f
+        starterWhirPhase = 0.0
+        starterChugPhase = 0.0
+        dsgBangLeft = 0
+        popsQueued = 0
+        popDelaySamples = 0
+        popBurstLeft = 0
+        lsZ1 = 0f; lsZ2 = 0f
+        lpZ1 = 0f; lpZ2 = 0f
         noiseLp = 0f
-        stereoDelayBuf.fill(0f)
-        stereoDelayIdx = 0
-        stereoHpPrevIn = 0f
-        stereoHpPrevOut = 0f
+        reverbBuf.fill(0f)
+        reverbWriteIdx = 0
+        reverbLpL = 0f
+        reverbLpR = 0f
     }
 
-    /**
-     * Fills interleaved stereo [buffer] (`frameCount * 2` shorts).
-     */
     fun renderStereo(
         buffer: ShortArray,
         frameCount: Int,
@@ -102,51 +131,94 @@ class SampleBankAudioEngine(
         }
 
         val profile = bank.descriptor.engineProfile
+        val mode = state.exhaustMode
         val onClips = bank.onLoadClips
         val offClips = bank.offLoadClips
         val hasDualLayers = onClips.isNotEmpty() && offClips.isNotEmpty()
 
         // Detect rapid throttle tip-in for intake gulp one-shot
         val throttleDelta = state.throttlePercent - prevThrottle
-        if (throttleDelta > 16f && bank.throttleOpenClip != null && !throttleOpenPlaying) {
+        if (throttleDelta > 15f && bank.throttleOpenClip != null && !throttleOpenPlaying) {
             throttleOpenPlaying = true
             throttleOpenPhase = 0.0
         }
         prevThrottle = state.throttlePercent
 
         // Detect turbo blow-off flutter on rapid throttle lift under boost
-        if (profile.hasTurbo && prevBoost > 0.28f && throttleDelta < -14f) {
-            bovEnvelope = (prevBoost * 1.1f).coerceAtMost(1f)
+        if (profile.hasTurbo && prevBoost > 0.26f && throttleDelta < -14f) {
+            bovEnvelope = (prevBoost * 1.15f).coerceAtMost(1f)
         }
         prevBoost = state.turboBoost
 
-        // Trigger overrun exhaust pops
-        if (state.popTrigger > lastPopTrigger + 0.14f) {
-            popEnvelope = (popEnvelope + state.popTrigger).coerceAtMost(1.25f)
+        // Trigger DSG upshift bang on rising edge of shift cut
+        if (state.isShiftCut && !prevShiftCut && mode != ExhaustMode.NORMAL) {
+            dsgBangTotal = (sampleRate * 0.068f).toInt().coerceAtLeast(64)
+            dsgBangLeft = dsgBangTotal
+            dsgBangPhase = 0.0
+        }
+        prevShiftCut = state.isShiftCut
+
+        // Schedule multi-pop overrun sequence
+        if (state.popTrigger > lastPopTrigger + 0.14f && mode != ExhaustMode.NORMAL) {
+            val extra = if (mode == ExhaustMode.RACE) 3 else 2
+            popsQueued = (popsQueued + extra).coerceAtMost(5)
+            if (popDelaySamples <= 0 && popBurstLeft <= 0) {
+                popDelaySamples = (sampleRate * 0.025f).toInt()
+            }
         }
         lastPopTrigger = state.popTrigger
 
-        val targetShiftGain = if (state.isShiftCut) 0.16f else 1.0f
+        val targetShiftGain = if (state.isShiftCut) 0.18f else 1.0f
         val targetRedlineMix = if (bank.redlineClip != null && state.rpm >= profile.redlineRpm * 0.96f) 0.75f else 0f
         val targetVolume = masterVolume.coerceIn(0f, 1f)
         val invSampleRate = 1.0f / sampleRate.toFloat()
         val twoPi = 2.0 * PI
 
+        val baseLowShelfDb = when (mode) {
+            ExhaustMode.NORMAL -> 2.5f
+            ExhaustMode.SPORT -> 4.5f
+            ExhaustMode.RACE -> 6.0f
+        }
+        val minCutoffHz = when (mode) {
+            ExhaustMode.NORMAL -> 1500f
+            ExhaustMode.SPORT -> 1950f
+            ExhaustMode.RACE -> 2650f
+        }
+        val wetMix = when (mode) {
+            ExhaustMode.NORMAL -> 0.14f
+            ExhaustMode.SPORT -> 0.22f
+            ExhaustMode.RACE -> 0.30f
+        }
+        val driveScale = when (mode) {
+            ExhaustMode.NORMAL -> 0.45f
+            ExhaustMode.SPORT -> 0.85f
+            ExhaustMode.RACE -> 1.18f
+        }
+
         for (i in 0 until frames) {
-            smoothedRpm += (state.rpm - smoothedRpm) * 0.0032f
-            smoothedLoad += (state.load - smoothedLoad) * 0.0040f
+            smoothedRpm += (state.rpm - smoothedRpm) * 0.0034f
+            smoothedLoad += (state.load - smoothedLoad) * 0.0042f
             smoothedVolume += (targetVolume - smoothedVolume) * 0.0045f
             smoothedBoost += (state.turboBoost - smoothedBoost) * 0.0035f
             shiftCutGain += (targetShiftGain - shiftCutGain) * 0.016f
             redlineMix += (targetRedlineMix - redlineMix) * 0.006f
 
-            // Recompute constant-power RPM weights every 16 samples to keep CPU ultra-low
             if ((i and 15) == 0) {
                 computeBandTargets(onClips, smoothedRpm, onTargetGains)
                 computeBandTargets(offClips, smoothedRpm, offTargetGains)
             }
+            if ((i and 31) == 0) {
+                val shelfGainDb = baseLowShelfDb * (0.55f + 0.45f * smoothedLoad)
+                updateLowShelfCoeffs(95f, shelfGainDb)
 
-            // Render On-Load layer (or primary layer)
+                val rpmNorm = ((smoothedRpm - profile.idleRpm) /
+                    (profile.redlineRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
+                val cutoff = (minCutoffHz + (11500f - minCutoffHz) * (0.22f * rpmNorm + 0.78f * smoothedLoad))
+                    .coerceIn(500f, sampleRate * 0.43f)
+                updateLowPassCoeffs(cutoff, q = 0.85f)
+            }
+
+            // Render On-Load layer
             var onSample = 0f
             val onCount = onClips.size.coerceAtMost(MAX_CLIPS)
             for (c in 0 until onCount) {
@@ -162,7 +234,7 @@ class SampleBankAudioEngine(
                 }
             }
 
-            // Render Off-Load / Mechanical engine layer (if present)
+            // Render Off-Load layer
             var offSample = 0f
             val offCount = offClips.size.coerceAtMost(MAX_CLIPS)
             for (c in 0 until offCount) {
@@ -180,28 +252,11 @@ class SampleBankAudioEngine(
 
             // Blend On-Load & Off-Load layers
             var coreSample = if (hasDualLayers) {
-                val onWeight = 0.28f + 0.82f * smoothedLoad
-                val offWeight = 0.88f - 0.34f * smoothedLoad
-                val blended = onSample * onWeight + offSample * offWeight
-                // Mild saturation on heavy load gives aggressive exhaust bark
-                if (smoothedLoad > 0.2f) {
-                    val drive = 1.0f + smoothedLoad * 0.85f
-                    tanh((blended * drive).toDouble()).toFloat() * 0.92f
-                } else {
-                    blended
-                }
+                val onWeight = 0.25f + 0.85f * smoothedLoad
+                val offWeight = 0.90f - 0.36f * smoothedLoad
+                onSample * onWeight + offSample * offWeight
             } else {
-                // Single-layer pack: shape throttle-body response dynamically with 2-pole LPF + load drive
-                val rawSingle = if (onClips.isNotEmpty()) onSample else offSample
-                val rpmNorm = ((smoothedRpm - profile.idleRpm) /
-                    (profile.redlineRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
-                val cutoffHz = (1350f + 7200f * (0.2f * rpmNorm + 0.8f * smoothedLoad))
-                    .coerceIn(400f, sampleRate * 0.42f)
-                val alpha = (2f * PI.toFloat() * cutoffHz * invSampleRate).let { it / (1f + it) }
-                val driven = tanh((rawSingle * (1.0f + smoothedLoad * 0.95f)).toDouble()).toFloat()
-                lp1 += (driven - lp1) * alpha
-                lp2 += (lp1 - lp2) * alpha
-                lp2
+                if (onClips.isNotEmpty()) onSample else offSample
             }
 
             // Blend intake throttle tip-in one-shot
@@ -211,7 +266,7 @@ class SampleBankAudioEngine(
                 if (idx >= throttleClip.samples.size - 2) {
                     throttleOpenPlaying = false
                 } else {
-                    coreSample += sampleCubicHermite(throttleClip.samples, throttleOpenPhase) * 0.42f
+                    coreSample += sampleCubicHermite(throttleClip.samples, throttleOpenPhase) * 0.45f
                     throttleOpenPhase += throttleClip.sampleRate.toDouble() / sampleRate.toDouble()
                 }
             }
@@ -225,53 +280,167 @@ class SampleBankAudioEngine(
                     redlineClip.samples.size
                 )
                 coreSample = coreSample * (1f - redlineMix * 0.45f) +
-                    sampleCubicHermite(redlineClip.samples, redlinePhase) * redlineMix * 0.75f
+                    sampleCubicHermite(redlineClip.samples, redlinePhase) * redlineMix * 0.78f
             }
 
-            // Overrun exhaust pops / crackles
+            // Starter crank overlay during engine start
+            val crank = state.startCrankProgress
             val noise = nextWhiteNoise()
             noiseLp += (noise - noiseLp) * 0.22f
-            var extraSample = 0f
-            if (popEnvelope > 0.008f) {
-                val crackle = if (noise > 0.72f) noise * 2.4f else noiseLp * 0.4f
-                extraSample += crackle * popEnvelope * 0.48f
-                popEnvelope *= 0.9983f
+            if (crank > 0.01f) {
+                starterChugPhase += 6.5 * invSampleRate
+                if (starterChugPhase >= 1.0) starterChugPhase -= 1.0
+                val chug = 0.5f + 0.5f * sin(starterChugPhase * twoPi).toFloat()
+
+                val whirHz = 320.0 + chug * 90.0
+                starterWhirPhase += whirHz * invSampleRate
+                if (starterWhirPhase >= 1.0) starterWhirPhase -= 1.0
+
+                val starterWhir = (sin(starterWhirPhase * twoPi).toFloat() * 0.14f +
+                    sin(starterWhirPhase * twoPi * 2.0).toFloat() * 0.06f)
+                val compressionThump = sin(starterChugPhase * twoPi).toFloat() * 0.24f + chug * noiseLp * 0.14f
+
+                val engineGate = 1.0f - crank * 0.72f
+                coreSample = coreSample * engineGate + (starterWhir + compressionThump) * crank
             }
 
-            // Turbo spool + blow-off valve flutter
+            // Apply warmth saturation -> Low-Shelf body EQ -> Dynamic Throttle-Body Resonant LPF
+            val driven = tanh((coreSample * (1.0f + smoothedLoad * driveScale)).toDouble()).toFloat()
+            val eqLow = processLowShelf(driven)
+            val eqFiltered = processLowPass(eqLow)
+
+            // DSG upshift bang + multi-pop overrun crackles + turbo/BOV
+            var fxSample = 0f
+
+            if (dsgBangLeft > 0) {
+                val p = 1.0f - (dsgBangLeft.toFloat() / dsgBangTotal.toFloat())
+                val env = (1.0f - p) * (1.0f - p)
+                val bangHz = 118.0 - p * 56.0
+                dsgBangPhase += bangHz * invSampleRate
+                if (dsgBangPhase >= 1.0) dsgBangPhase -= 1.0
+                val thump = sin(dsgBangPhase * twoPi).toFloat() * env * 0.55f
+                val snap = noiseLp * env * 0.35f
+                fxSample += thump + snap
+                dsgBangLeft--
+            }
+
+            // Multi-pop overrun scheduler
+            if (popBurstLeft > 0) {
+                val p = 1.0f - (popBurstLeft.toFloat() / popBurstTotal.toFloat())
+                val env = (1.0f - p) * (1.0f - p)
+                val popHz = 155.0 - p * 82.0
+                popBurstPhase += popHz * invSampleRate
+                if (popBurstPhase >= 1.0) popBurstPhase -= 1.0
+                val popThump = sin(popBurstPhase * twoPi).toFloat() * env * 0.48f
+                val popSnap = (if (noise > 0.6f) noise * 1.8f else noiseLp * 0.5f) * env * 0.38f
+                fxSample += (popThump + popSnap) * (if (mode == ExhaustMode.RACE) 1.2f else 0.85f)
+                popBurstLeft--
+            } else if (popsQueued > 0) {
+                if (popDelaySamples > 0) {
+                    popDelaySamples--
+                } else {
+                    popsQueued--
+                    popBurstTotal = (sampleRate * 0.026f).toInt().coerceAtLeast(64)
+                    popBurstLeft = popBurstTotal
+                    popBurstPhase = 0.0
+                    // Randomize delay until next pop (45ms .. 145ms)
+                    val randUnit = ((rngState and 0x7FFF) / 32768.0f)
+                    popDelaySamples = (sampleRate * (0.045f + randUnit * 0.10f)).toInt()
+                }
+            }
+
             if (profile.hasTurbo) {
                 if (smoothedBoost > 0.03f) {
-                    val turboHz = 1900.0 + smoothedBoost * 4100.0
+                    val turboHz = 1950.0 + smoothedBoost * 4200.0
                     turboPhase += turboHz * invSampleRate
                     if (turboPhase >= 1.0) turboPhase -= 1.0
-                    extraSample += sin(turboPhase * twoPi).toFloat() * smoothedBoost * 0.055f
+                    fxSample += sin(turboPhase * twoPi).toFloat() * smoothedBoost * 0.055f
                 }
                 if (bovEnvelope > 0.01f) {
-                    val flutterMod = 0.5f + 0.5f * sin(i * 0.018)
-                    extraSample += noiseLp * bovEnvelope * flutterMod.toFloat() * 0.35f
+                    val flutterMod = 0.5f + 0.5f * sin(i * 0.019)
+                    fxSample += noiseLp * bovEnvelope * flutterMod.toFloat() * 0.34f
                     bovEnvelope *= 0.9991f
                 }
             }
 
             val presence = (0.58f + 0.48f * smoothedLoad) * shiftCutGain * smoothedVolume
-            val monoOut = tanh(((coreSample + extraSample) * presence * 1.15f).toDouble()).toFloat()
+            val dryMono = tanh(((eqFiltered * presence) + (fxSample * smoothedVolume)) * 1.12)
+                .toFloat()
 
-            // Subtle stereo width: keep low end mono, delay high-frequency detail ~0.45 ms on Right
-            val hp = monoOut - stereoHpPrevIn + 0.94f * stereoHpPrevOut
-            stereoHpPrevIn = monoOut
-            stereoHpPrevOut = hp
+            // Stereo early-reflection cabin/exhaust reverb
+            reverbBuf[reverbWriteIdx] = dryMono
+            val tapL1 = reverbBuf[(reverbWriteIdx - TAP_L1) and REVERB_MASK]
+            val tapL2 = reverbBuf[(reverbWriteIdx - TAP_L2) and REVERB_MASK]
+            val tapR1 = reverbBuf[(reverbWriteIdx - TAP_R1) and REVERB_MASK]
+            val tapR2 = reverbBuf[(reverbWriteIdx - TAP_R2) and REVERB_MASK]
+            reverbWriteIdx = (reverbWriteIdx + 1) and REVERB_MASK
 
-            val delayedHigh = stereoDelayBuf[stereoDelayIdx]
-            stereoDelayBuf[stereoDelayIdx] = hp
-            stereoDelayIdx = (stereoDelayIdx + 1) % STEREO_DELAY_SAMPLES
+            val rawWetL = (tapL1 * 0.62f + tapL2 * 0.38f)
+            val rawWetR = (tapR1 * 0.60f + tapR2 * 0.40f)
+            reverbLpL += (rawWetL - reverbLpL) * 0.32f
+            reverbLpR += (rawWetR - reverbLpR) * 0.32f
 
-            val left = (monoOut + hp * 0.10f).coerceIn(-1f, 1f)
-            val right = (monoOut - hp * 0.08f + delayedHigh * 0.18f).coerceIn(-1f, 1f)
+            val left = (dryMono * (1f - wetMix * 0.25f) + reverbLpL * wetMix).coerceIn(-1f, 1f)
+            val right = (dryMono * (1f - wetMix * 0.25f) + reverbLpR * wetMix).coerceIn(-1f, 1f)
 
             val outIdx = i * 2
             buffer[outIdx] = (left * 31000f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             buffer[outIdx + 1] = (right * 31000f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
+    }
+
+    private fun updateLowShelfCoeffs(freqHz: Float, gainDb: Float) {
+        val a = 10.0.pow(gainDb / 40.0)
+        val w0 = 2.0 * PI * freqHz / sampleRate.toDouble()
+        val cosW0 = cos(w0)
+        val sinW0 = sin(w0)
+        val alpha = sinW0 * 0.5 * sqrt(2.0)
+        val sqrtA2Alpha = 2.0 * sqrt(a) * alpha
+
+        val a0 = (a + 1.0) + (a - 1.0) * cosW0 + sqrtA2Alpha
+        val invA0 = 1.0 / a0
+        lsB0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + sqrtA2Alpha) * invA0).toFloat()
+        lsB1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0) * invA0).toFloat()
+        lsB2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - sqrtA2Alpha) * invA0).toFloat()
+        lsA1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0) * invA0).toFloat()
+        lsA2 = (((a + 1.0) + (a - 1.0) * cosW0 - sqrtA2Alpha) * invA0).toFloat()
+    }
+
+    private fun updateLowPassCoeffs(cutoffHz: Float, q: Float) {
+        val w0 = 2.0 * PI * cutoffHz / sampleRate.toDouble()
+        val cosW0 = cos(w0)
+        val sinW0 = sin(w0)
+        val alpha = sinW0 / (2.0 * q)
+
+        val a0 = 1.0 + alpha
+        val invA0 = 1.0 / a0
+        lpB0 = (((1.0 - cosW0) * 0.5) * invA0).toFloat()
+        lpB1 = ((1.0 - cosW0) * invA0).toFloat()
+        lpB2 = lpB0
+        lpA1 = ((-2.0 * cosW0) * invA0).toFloat()
+        lpA2 = ((1.0 - alpha) * invA0).toFloat()
+    }
+
+    private fun processLowShelf(x: Float): Float {
+        val y = lsB0 * x + lsZ1
+        lsZ1 = lsB1 * x - lsA1 * y + lsZ2
+        lsZ2 = lsB2 * x - lsA2 * y
+        if (!y.isFinite()) {
+            lsZ1 = 0f; lsZ2 = 0f
+            return x
+        }
+        return y
+    }
+
+    private fun processLowPass(x: Float): Float {
+        val y = lpB0 * x + lpZ1
+        lpZ1 = lpB1 * x - lpA1 * y + lpZ2
+        lpZ2 = lpB2 * x - lpA2 * y
+        if (!y.isFinite()) {
+            lpZ1 = 0f; lpZ2 = 0f
+            return x
+        }
+        return y
     }
 
     private fun computeBandTargets(
@@ -352,6 +521,11 @@ class SampleBankAudioEngine(
     companion object {
         const val DEFAULT_SAMPLE_RATE = 44100
         const val MAX_CLIPS = 32
-        private const val STEREO_DELAY_SAMPLES = 20
+        private const val REVERB_BUF_SIZE = 2048
+        private const val REVERB_MASK = REVERB_BUF_SIZE - 1
+        private const val TAP_L1 = 510
+        private const val TAP_L2 = 1210
+        private const val TAP_R1 = 740
+        private const val TAP_R2 = 1720
     }
 }

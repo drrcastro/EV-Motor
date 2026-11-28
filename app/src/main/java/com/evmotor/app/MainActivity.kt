@@ -118,6 +118,7 @@ fun EvMotorApp(
     val engineState by vm.engineState.collectAsState()
     val isAudioRunning by vm.isAudioRunning.collectAsState()
     val masterVolume by vm.masterVolume.collectAsState()
+    val exhaustMode by vm.exhaustMode.collectAsState()
     val speedScale by vm.speedScale.collectAsState()
     val obdReadMode by vm.obdReadMode.collectAsState()
     val pairedDevices by vm.pairedDevices.collectAsState()
@@ -210,6 +211,7 @@ fun EvMotorApp(
                 canHz = canHz,
                 isAudioRunning = isAudioRunning,
                 masterVolume = masterVolume,
+                exhaustMode = exhaustMode,
                 simThrottle = simThrottle,
                 simBrake = simBrake,
                 simShifter = simShifter,
@@ -224,6 +226,7 @@ fun EvMotorApp(
                 onDismissImportMessage = vm::dismissImportMessage,
                 onToggleAudio = vm::toggleAudio,
                 onVolumeChange = vm::setMasterVolume,
+                onExhaustModeChange = vm::setExhaustMode,
                 onToggleManualMode = vm::setManualMode,
                 onShiftUp = vm::shiftUp,
                 onShiftDown = vm::shiftDown,

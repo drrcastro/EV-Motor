@@ -1,6 +1,7 @@
 package com.evmotor.app
 
 import com.evmotor.app.model.EngineProfile
+import com.evmotor.app.model.ExhaustMode
 import com.evmotor.app.model.ShifterPosition
 import com.evmotor.app.model.VehicleTelemetry
 import com.evmotor.app.physics.VirtualEnginePhysics
@@ -9,6 +10,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VirtualEnginePhysicsTest {
+
+    @Test
+    fun triggerEngineStart_cranksThenFlaresAboveIdle() {
+        val physics = VirtualEnginePhysics(EngineProfile.V8_MUSCLE)
+        physics.setExhaustMode(ExhaustMode.RACE)
+        physics.triggerEngineStart()
+
+        val crankState = physics.step(VehicleTelemetry(shifter = ShifterPosition.PARK), 0.05f)
+        assertTrue("Expected active crank progress, got ${crankState.startCrankProgress}", crankState.startCrankProgress > 0.5f)
+        assertEquals(ExhaustMode.RACE, crankState.exhaustMode)
+
+        var peakRpm = 0f
+        repeat(45) {
+            val s = physics.step(VehicleTelemetry(shifter = ShifterPosition.PARK), 0.02f)
+            if (s.rpm > peakRpm) peakRpm = s.rpm
+        }
+        assertTrue("Expected cold-start flare above idle + 400 RPM, got $peakRpm", peakRpm > EngineProfile.V8_MUSCLE.idleRpm + 400f)
+    }
 
     @Test
     fun automaticTransmission_upshiftsAsSpeedIncreases() {

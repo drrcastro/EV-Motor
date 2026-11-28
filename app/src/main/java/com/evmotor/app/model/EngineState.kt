@@ -1,5 +1,11 @@
 package com.evmotor.app.model
 
+enum class ExhaustMode(val label: String) {
+    NORMAL("Normal"),
+    SPORT("Sport"),
+    RACE("Race")
+}
+
 /**
  * Snapshot of the virtual drivetrain and acoustic modulation state computed at ~100 Hz.
  */
@@ -15,5 +21,7 @@ data class EngineState(
     val isRevMatching: Boolean = false,
     val turboBoost: Float = 0f,
     val popTrigger: Float = 0f,
-    val manualMode: Boolean = false
+    val manualMode: Boolean = false,
+    val startCrankProgress: Float = 0f,
+    val exhaustMode: ExhaustMode = ExhaustMode.SPORT
 )

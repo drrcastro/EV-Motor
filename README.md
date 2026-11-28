@@ -6,8 +6,10 @@ Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétr
 
 ## Funcionalidades
 
-- **Motor de Áudio Multi-Sample Estéreo (On-Load / Off-Load):**
-  - Mistura contínua por faixas de RPM com *crossfade* de potência constante (`cos / sin`) e interpolação cúbica de Hermite a 44.1 kHz.
+- **Motor de Áudio Multi-Sample Estéreo DSP v3 (On-Load / Off-Load):**
+  - Mistura contínua por faixas de RPM com *crossfade* de potência constante (`cos / sin`), normalização RMS por banda, *overlap-add* sem cliques nos loops e interpolação cúbica de Hermite a 44.1 kHz.
+  - **DSP estilo jogo de corrida:** EQ Low-Shelf de graves de escape (95 Hz), filtro dinâmico ressonante da borboleta de admissão, arranque com motor de arranque (*starter crank* + *cold-start flare*), *DSG upshift bang*, *pops & bangs* multi-estalido e *reverb* estéreo de cabine/escape.
+  - **Modos de Escape (`Normal` / `Sport` / `Race`):** ajusta corpo grave, abertura de admissão, agressividade das passagens e *pops & bangs*.
   - **GT Sport PRO (embutido):** 29 loops reais separados em **On-Load** (escape) + **Off-Load** (admissão/motor) + *one-shots* de abertura de borboleta e corte no *redline*.
   - **Mustang V8**, **Porsche 911**, **Nissan GT-R R35** (samples reais) + **EV Futurista** (turbina).
   - **Importador de Sound Packs (`.zip`):** importa qualquer pack personalizado de loops `.wav` diretamente no telemóvel.

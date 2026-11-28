@@ -16,5 +16,7 @@
     {"rpm": 1150, "file": "on/1150.wav"},
     {"rpm": 4600, "file": "on/4600.wav"}
   ],
-  "offLoad": []
+  "offLoad": [
+    {"rpm": 1150, "file": "on/1150.wav"}
+  ]
 }

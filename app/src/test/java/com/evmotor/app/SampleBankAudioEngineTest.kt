@@ -7,6 +7,7 @@ import com.evmotor.app.audio.SoundPackDescriptor
 import com.evmotor.app.audio.SoundPackSource
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
+import com.evmotor.app.model.ExhaustMode
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -16,25 +17,31 @@ import kotlin.math.sin
 class SampleBankAudioEngineTest {
 
     @Test
-    fun renderStereo_crossfadesAcrossRpmBandsWithoutOverflow() {
+    fun renderStereo_crossfadesAndAppliesDspAcrossModesAndCrank() {
         val engine = SampleBankAudioEngine()
         val bank = buildMockBank()
         val stereoBuf = ShortArray(512 * 2)
 
-        val state = EngineState(
-            rpm = 3000f, // Midway between 1500 & 4500 RPM bands
-            gear = 2,
-            load = 0.8f,
-            throttlePercent = 80f
-        )
+        for (mode in ExhaustMode.entries) {
+            val state = EngineState(
+                rpm = 3000f,
+                gear = 2,
+                load = 0.8f,
+                throttlePercent = 80f,
+                isShiftCut = mode == ExhaustMode.RACE,
+                popTrigger = if (mode == ExhaustMode.RACE) 0.9f else 0f,
+                startCrankProgress = if (mode == ExhaustMode.NORMAL) 0.7f else 0f,
+                exhaustMode = mode
+            )
 
-        repeat(8) {
-            engine.renderStereo(stereoBuf, 512, bank, state, masterVolume = 0.9f)
+            repeat(8) {
+                engine.renderStereo(stereoBuf, 512, bank, state, masterVolume = 0.9f)
+            }
+
+            val maxAbs = stereoBuf.maxOf { abs(it.toInt()) }
+            assertTrue("Expected audible stereo sample output for $mode, got maxAbs=$maxAbs", maxAbs > 800)
+            assertTrue("Expected bounded 16-bit PCM output for $mode, got maxAbs=$maxAbs", maxAbs <= Short.MAX_VALUE.toInt())
         }
-
-        val maxAbs = stereoBuf.maxOf { abs(it.toInt()) }
-        assertTrue("Expected audible stereo sample output, got maxAbs=$maxAbs", maxAbs > 1000)
-        assertTrue("Expected bounded 16-bit PCM output, got maxAbs=$maxAbs", maxAbs <= Short.MAX_VALUE.toInt())
     }
 
     @Test
