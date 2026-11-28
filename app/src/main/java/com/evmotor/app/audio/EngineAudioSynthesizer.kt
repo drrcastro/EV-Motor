@@ -126,7 +126,7 @@ class EngineAudioSynthesizer(
 
             // Dynamic one-pole low-pass filter controlled by RPM & load
             val rpmNorm = ((smoothedRpm - profile.idleRpm) /
-                (profile.redlineRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
+                (profile.maxRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
             val cutoffHz = (profile.baseFilterCutoffHz +
                 profile.loadFilterRangeHz * (0.25f * rpmNorm + 0.75f * smoothedLoad))
                 .coerceIn(120f, sampleRate * 0.42f)

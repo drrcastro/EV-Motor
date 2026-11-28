@@ -25,6 +25,11 @@ class SoundPackManifestTest {
         val match = Regex("\"pitchSensitivity\"\\s*:\\s*([0-9.]+)").find(text)
         assertTrue("gt_sport_pro missing pitchSensitivity", match != null)
         assertEquals(1.0, match!!.groupValues[1].toDouble(), 0.001)
+
+        val redlineMatch = Regex("\"redlineRpm\"\\s*:\\s*([0-9.]+)").find(text)
+        assertEquals(6000.0, redlineMatch!!.groupValues[1].toDouble(), 0.01)
+        val maxRpmMatch = Regex("\"maxRpm\"\\s*:\\s*([0-9.]+)").find(text)
+        assertEquals(7000.0, maxRpmMatch!!.groupValues[1].toDouble(), 0.01)
     }
 
     @Test

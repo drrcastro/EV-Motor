@@ -183,6 +183,7 @@ fun CockpitScreen(
                 TachometerGauge(
                     rpm = engineState.rpm,
                     redlineRpm = selectedProfile.redlineRpm,
+                    maxRpm = selectedProfile.maxRpm,
                     gear = engineState.gear,
                     shifter = engineState.shifter,
                     speedKmh = engineState.speedKmh,
@@ -629,13 +630,16 @@ private fun ObdMiniBadge(
 private fun TachometerGauge(
     rpm: Float,
     redlineRpm: Float,
+    maxRpm: Float,
     gear: Int,
     shifter: ShifterPosition,
     speedKmh: Float,
     isShiftCut: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val rpmFraction = (rpm / redlineRpm).coerceIn(0f, 1f)
+    val safeMaxRpm = maxRpm.coerceAtLeast(redlineRpm + 200f)
+    val rpmFraction = (rpm / safeMaxRpm).coerceIn(0f, 1f)
+    val redlineFraction = (redlineRpm / safeMaxRpm).coerceIn(0f, 1f)
     val gearText = when (shifter) {
         ShifterPosition.PARK -> "P"
         ShifterPosition.REVERSE -> "R"
@@ -666,10 +670,10 @@ private fun TachometerGauge(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
-            val redlineSweep = totalSweep * 0.15f
+            val redlineSweep = totalSweep * (1f - redlineFraction)
             drawArc(
                 color = EvColors.Redline.copy(alpha = 0.35f),
-                startAngle = startAngle + totalSweep - redlineSweep,
+                startAngle = startAngle + totalSweep * redlineFraction,
                 sweepAngle = redlineSweep,
                 useCenter = false,
                 topLeft = topLeft,
@@ -678,7 +682,7 @@ private fun TachometerGauge(
             )
 
             val activeColor = when {
-                rpmFraction > 0.88f -> EvColors.Redline
+                rpm >= redlineRpm -> EvColors.Redline
                 rpmFraction > 0.68f -> EvColors.PrimaryOrange
                 else -> EvColors.SecondaryCyan
             }
@@ -696,14 +700,16 @@ private fun TachometerGauge(
 
             val radius = diameter / 2f
             val center = Offset(topLeft.x + radius, topLeft.y + radius)
-            val ticks = 8
+            val ticks = (safeMaxRpm / 1000f).roundToInt().coerceIn(5, 10)
             for (i in 0..ticks) {
-                val angleDeg = startAngle + (totalSweep / ticks) * i
+                val tickRpm = i * 1000f
+                val tickFraction = (tickRpm / safeMaxRpm).coerceIn(0f, 1f)
+                val angleDeg = startAngle + totalSweep * tickFraction
                 val rad = Math.toRadians(angleDeg.toDouble())
                 val inner = radius - strokeWidth * 0.85f
                 val outer = radius + strokeWidth * 0.15f
                 drawLine(
-                    color = if (i >= ticks - 1) EvColors.Redline else EvColors.TextMuted.copy(alpha = 0.6f),
+                    color = if (tickRpm >= redlineRpm) EvColors.Redline else EvColors.TextMuted.copy(alpha = 0.6f),
                     start = Offset(
                         center.x + (inner * cos(rad)).toFloat(),
                         center.y + (inner * sin(rad)).toFloat()
@@ -732,7 +738,7 @@ private fun TachometerGauge(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
-                color = if (rpmFraction > 0.88f) EvColors.Redline else EvColors.SecondaryCyan
+                color = if (rpm >= redlineRpm) EvColors.Redline else EvColors.SecondaryCyan
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(

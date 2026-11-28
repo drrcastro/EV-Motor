@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
  * Pure Kotlin manifest parser & ZIP auto-discovery helper (testable without Android Context).
  */
 object SoundPackManifestParser {
-    private val DEFAULT_RATIOS = listOf(3.30f, 2.20f, 1.56f, 1.20f, 0.94f, 0.75f)
+    private val DEFAULT_RATIOS = listOf(3.75f, 2.10f, 1.38f, 1.05f, 0.85f, 0.70f)
     private val RPM_REGEX = Regex("(\\d{3,5})")
 
     fun parseManifestJson(
@@ -28,12 +28,14 @@ object SoundPackManifestParser {
         val name = obj.optString("name", id).ifBlank { id }
         val subtitle = obj.optString("subtitle", "Multi-Sample WAV")
 
-        val idleRpm = obj.optDouble("idleRpm", 850.0).toFloat()
-        val redlineRpm = obj.optDouble("redlineRpm", 7500.0).toFloat()
-        val shiftUpLight = obj.optDouble("shiftUpRpmLight", 2800.0).toFloat()
-        val shiftUpHard = obj.optDouble("shiftUpRpmHard", (redlineRpm * 0.95f).toDouble()).toFloat()
-        val shiftDown = obj.optDouble("shiftDownRpm", 1900.0).toFloat()
-        val finalDrive = obj.optDouble("finalDrive", 3.65).toFloat()
+        val idleRpm = obj.optDouble("idleRpm", 800.0).toFloat()
+        val redlineRpm = obj.optDouble("redlineRpm", 6000.0).toFloat()
+        val maxRpm = obj.optDouble("maxRpm", (redlineRpm + 1000f).toDouble()).toFloat()
+            .coerceAtLeast(redlineRpm + 200f)
+        val shiftUpLight = obj.optDouble("shiftUpRpmLight", 2500.0).toFloat()
+        val shiftUpHard = obj.optDouble("shiftUpRpmHard", 6350.0).toFloat()
+        val shiftDown = obj.optDouble("shiftDownRpm", 1600.0).toFloat()
+        val finalDrive = obj.optDouble("finalDrive", 3.85).toFloat()
         val hasTurbo = obj.optBoolean("hasTurbo", false)
         val popIntensity = obj.optDouble("exhaustPopIntensity", 0.65).toFloat()
         val deHissCutoffHz = obj.optDouble("deHissCutoffHz", 0.0).toFloat()
@@ -58,6 +60,7 @@ object SoundPackManifestParser {
             subtitle = subtitle,
             idleRpm = idleRpm,
             redlineRpm = redlineRpm,
+            maxRpm = maxRpm,
             shiftUpRpmLight = shiftUpLight,
             shiftUpRpmHard = shiftUpHard,
             shiftDownRpm = shiftDown,
@@ -137,8 +140,9 @@ object SoundPackManifestParser {
         val sortedOn = onList.sortedBy { it.rpm }
         val sortedOff = offList.sortedBy { it.rpm }
         val allRpms = (sortedOn + sortedOff).map { it.rpm }
-        val minRpm = (allRpms.minOrNull() ?: 850f).coerceIn(600f, 1400f)
-        val maxRpm = (allRpms.maxOrNull() ?: 7200f).coerceIn(4500f, 11000f)
+        val minRpm = (allRpms.minOrNull() ?: 800f).coerceIn(600f, 1100f)
+        val maxRpm = (allRpms.maxOrNull() ?: 7000f).coerceIn(6500f, 7000f)
+        val redlineRpm = maxRpm - 1000f
 
         val totalCount = sortedOn.size + sortedOff.size
         val subtitle = "$totalCount Samples Importados" +
@@ -149,12 +153,13 @@ object SoundPackManifestParser {
             name = packName,
             subtitle = subtitle,
             idleRpm = minRpm,
-            redlineRpm = maxRpm,
-            shiftUpRpmLight = minRpm + (maxRpm - minRpm) * 0.34f,
-            shiftUpRpmHard = maxRpm * 0.95f,
-            shiftDownRpm = minRpm + (maxRpm - minRpm) * 0.18f,
+            redlineRpm = redlineRpm,
+            maxRpm = maxRpm,
+            shiftUpRpmLight = 2500f,
+            shiftUpRpmHard = redlineRpm + 350f,
+            shiftDownRpm = 1600f,
             gearRatios = DEFAULT_RATIOS,
-            finalDrive = 3.65f,
+            finalDrive = 3.85f,
             hasTurbo = packName.lowercase().contains("turbo") || packName.lowercase().contains("gtr"),
             exhaustPopIntensity = 0.70f
         )
@@ -183,6 +188,7 @@ object SoundPackManifestParser {
         root.put("subtitle", descriptor.subtitle)
         root.put("idleRpm", p.idleRpm.toDouble())
         root.put("redlineRpm", p.redlineRpm.toDouble())
+        root.put("maxRpm", p.maxRpm.toDouble())
         root.put("shiftUpRpmLight", p.shiftUpRpmLight.toDouble())
         root.put("shiftUpRpmHard", p.shiftUpRpmHard.toDouble())
         root.put("shiftDownRpm", p.shiftDownRpm.toDouble())
@@ -347,7 +353,7 @@ class SoundPackRepository(private val context: Context) {
             try {
                 openPackStream(descriptor, path).use { stream ->
                     val decoded = WavLoader.decode(stream, loopable = true, deHissCutoffHz = descriptor.deHissCutoffHz)
-                    LoadedSampleClip(descriptor.engineProfile.redlineRpm, decoded.samples, decoded.sampleRate)
+                    LoadedSampleClip(descriptor.engineProfile.maxRpm, decoded.samples, decoded.sampleRate)
                 }
             } catch (_: Exception) {
                 null

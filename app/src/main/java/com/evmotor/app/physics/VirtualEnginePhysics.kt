@@ -7,6 +7,7 @@ import com.evmotor.app.model.ShifterPosition
 import com.evmotor.app.model.VehicleTelemetry
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -42,7 +43,7 @@ class VirtualEnginePhysics(
         if (profile.id == newProfile.id) return
         profile = newProfile
         currentGear = currentGear.coerceIn(1, newProfile.gearRatios.size)
-        currentRpm = currentRpm.coerceIn(newProfile.idleRpm, newProfile.redlineRpm)
+        currentRpm = currentRpm.coerceIn(newProfile.idleRpm, newProfile.maxRpm)
     }
 
     fun getProfile(): EngineProfile = profile
@@ -80,7 +81,7 @@ class VirtualEnginePhysics(
         if (currentGear > 1) {
             val candidateGear = currentGear - 1
             val candidateRpm = wheelDrivenRpm(smoothedSpeedKmh, candidateGear)
-            if (candidateRpm <= profile.redlineRpm * 1.04f) {
+            if (candidateRpm <= profile.maxRpm * 1.02f) {
                 currentGear = candidateGear
                 revMatchTimerSec = REV_MATCH_DURATION_SEC
                 shiftCooldownSec = MANUAL_SHIFT_COOLDOWN_SEC
@@ -142,8 +143,8 @@ class VirtualEnginePhysics(
         // Mode-dependent overrun pops/bangs
         val popRpmThreshold = when (exhaustMode) {
             ExhaustMode.NORMAL -> Float.MAX_VALUE
-            ExhaustMode.SPORT -> profile.idleRpm + (profile.redlineRpm - profile.idleRpm) * 0.30f
-            ExhaustMode.RACE -> profile.idleRpm + (profile.redlineRpm - profile.idleRpm) * 0.18f
+            ExhaustMode.SPORT -> profile.idleRpm + (profile.maxRpm - profile.idleRpm) * 0.30f
+            ExhaustMode.RACE -> profile.idleRpm + (profile.maxRpm - profile.idleRpm) * 0.18f
         }
         val popScale = when (exhaustMode) {
             ExhaustMode.NORMAL -> 0f
@@ -167,14 +168,14 @@ class VirtualEnginePhysics(
                 ShifterPosition.PARK, ShifterPosition.NEUTRAL -> {
                     currentGear = 1
                     profile.idleRpm + flareRpmOffset +
-                        throttleNorm * (profile.redlineRpm * 0.96f - profile.idleRpm)
+                        throttleNorm * (profile.maxRpm * 0.97f - profile.idleRpm)
                 }
 
                 ShifterPosition.REVERSE -> {
                     currentGear = 1
                     val reverseRpm = smoothedSpeedKmh * 3.4f * profile.finalDrive * WHEEL_RPM_FACTOR
                     val launchSlip = profile.idleRpm + flareRpmOffset + throttleNorm * 1100f
-                    max(launchSlip, reverseRpm).coerceAtMost(profile.redlineRpm * 0.65f)
+                    max(launchSlip, reverseRpm).coerceAtMost(profile.maxRpm * 0.65f)
                 }
 
                 ShifterPosition.DRIVE, ShifterPosition.ECO, ShifterPosition.UNKNOWN -> {
@@ -219,18 +220,18 @@ class VirtualEnginePhysics(
         val rpmAlpha = 1f - expDecay(dt, rpmRate)
         currentRpm += ((targetRpm + idleLope) - currentRpm) * rpmAlpha
 
-        if (crankProgress <= 0f && currentRpm >= profile.redlineRpm * 0.985f) {
+        if (crankProgress <= 0f && currentRpm >= profile.maxRpm * 0.985f) {
             limiterPhaseSec += dt
             val bounce = if ((limiterPhaseSec * 24f).toInt() % 2 == 0) 0f else -260f
-            currentRpm = min(profile.redlineRpm, currentRpm + bounce)
+            currentRpm = min(profile.maxRpm, currentRpm + bounce)
         } else {
             limiterPhaseSec = 0f
         }
 
         val minRpmFloor = if (crankProgress > 0f) 280f else profile.idleRpm * 0.88f
-        currentRpm = currentRpm.coerceIn(minRpmFloor, profile.redlineRpm)
+        currentRpm = currentRpm.coerceIn(minRpmFloor, profile.maxRpm)
 
-        val rpmRatio = ((currentRpm - profile.idleRpm) / (profile.redlineRpm - profile.idleRpm)).coerceIn(0f, 1f)
+        val rpmRatio = ((currentRpm - profile.idleRpm) / (profile.maxRpm - profile.idleRpm)).coerceIn(0f, 1f)
         val targetBoost = if (profile.hasTurbo && shiftCutTimerSec <= 0f && crankProgress <= 0f) {
             (throttleNorm * 0.85f + rpmRatio * 0.35f - 0.15f).coerceIn(0f, 1f) * throttleNorm
         } else {
@@ -277,15 +278,27 @@ class VirtualEnginePhysics(
 
         val maxGear = profile.gearRatios.size
         val wheelRpm = wheelDrivenRpm(smoothedSpeedKmh, currentGear)
-
-        val modeShiftBias = when (exhaustMode) {
-            ExhaustMode.NORMAL -> -250f
-            ExhaustMode.SPORT -> 0f
-            ExhaustMode.RACE -> 450f
+        val scale = ((profile.maxRpm - profile.idleRpm) / (7000f - 800f)).coerceIn(0.6f, 1.5f)
+        val (lightShift, hardShift, downshiftFloor) = when (exhaustMode) {
+            ExhaustMode.NORMAL -> Triple(
+                (profile.shiftUpRpmLight - 50f).coerceAtLeast(profile.idleRpm + 500f),
+                min(profile.maxRpm - 1400f, 5600f * scale),
+                profile.shiftDownRpm
+            )
+            ExhaustMode.SPORT -> Triple(
+                profile.shiftUpRpmLight + 300f,
+                min(profile.maxRpm - 750f, 6250f * scale),
+                profile.shiftDownRpm + 250f
+            )
+            ExhaustMode.RACE -> Triple(
+                profile.shiftUpRpmLight + 900f,
+                min(profile.maxRpm - 250f, 6750f * scale),
+                profile.shiftDownRpm + 650f
+            )
         }
-        val dynamicUpshiftRpm = (profile.shiftUpRpmLight +
-            (profile.shiftUpRpmHard - profile.shiftUpRpmLight) * throttleNorm + modeShiftBias)
-            .coerceIn(profile.idleRpm + 500f, profile.redlineRpm * 0.97f)
+        val throttleCurve = throttleNorm.coerceIn(0f, 1f).toDouble().pow(1.35).toFloat()
+        val dynamicUpshiftRpm = (lightShift + (hardShift - lightShift) * throttleCurve)
+            .coerceIn(profile.idleRpm + 500f, profile.maxRpm * 0.97f)
 
         if (currentGear < maxGear && wheelRpm >= dynamicUpshiftRpm && smoothedSpeedKmh > 10f) {
             currentGear++
@@ -298,12 +311,12 @@ class VirtualEnginePhysics(
 
         if (currentGear > 1) {
             val lowerGearRpm = wheelDrivenRpm(smoothedSpeedKmh, currentGear - 1)
-            val kickdownRpmLimit = profile.shiftUpRpmHard * 0.82f
-            val shouldKickdown = throttleNorm > 0.78f && lowerGearRpm < kickdownRpmLimit && wheelRpm < profile.shiftDownRpm * 1.55f
-            val shouldCoastDownshift = wheelRpm < profile.shiftDownRpm && smoothedSpeedKmh > 4f
-            val shouldBrakeDownshift = smoothedBrake > 25f && wheelRpm < profile.shiftDownRpm * 1.25f && lowerGearRpm < profile.redlineRpm * 0.85f
+            val kickdownRpmLimit = hardShift * 0.88f
+            val shouldKickdown = throttleNorm > 0.78f && lowerGearRpm < kickdownRpmLimit && wheelRpm < downshiftFloor * 1.65f
+            val shouldCoastDownshift = wheelRpm < downshiftFloor && smoothedSpeedKmh > 4f
+            val shouldBrakeDownshift = smoothedBrake > 25f && wheelRpm < downshiftFloor * 1.25f && lowerGearRpm < profile.redlineRpm * 0.92f
 
-            if ((shouldKickdown || shouldCoastDownshift || shouldBrakeDownshift) && lowerGearRpm < profile.redlineRpm * 0.92f) {
+            if ((shouldKickdown || shouldCoastDownshift || shouldBrakeDownshift) && lowerGearRpm < profile.maxRpm * 0.92f) {
                 currentGear--
                 revMatchTimerSec = REV_MATCH_DURATION_SEC
                 shiftCooldownSec = AUTO_SHIFT_COOLDOWN_SEC
@@ -321,7 +334,7 @@ class VirtualEnginePhysics(
     }
 
     companion object {
-        private const val WHEEL_RPM_FACTOR = 10.8f
+        private const val WHEEL_RPM_FACTOR = 8.25f
         private const val SHIFT_CUT_DURATION_SEC = 0.095f
         private const val REV_MATCH_DURATION_SEC = 0.16f
         private const val AUTO_SHIFT_COOLDOWN_SEC = 0.45f

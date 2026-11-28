@@ -141,7 +141,7 @@ class SampleBankAudioEngine(
         lastPopTrigger = state.popTrigger
 
         val targetShiftGain = if (state.isShiftCut) 0.22f else 1.0f
-        val targetRedlineMix = if (bank.redlineClip != null && state.rpm >= profile.redlineRpm * 0.96f) 0.70f else 0f
+        val targetRedlineMix = if (bank.redlineClip != null && state.rpm >= profile.maxRpm * 0.96f) 0.70f else 0f
         val targetVolume = masterVolume.coerceIn(0f, 1f)
         val startGate = if (crankActive) (1.0f - state.startCrankProgress * 0.65f) else 1.0f
 
@@ -173,7 +173,7 @@ class SampleBankAudioEngine(
                 updateLowShelfCoeffs(90f, shelfGainDb)
 
                 val rpmNorm = ((smoothedRpm - profile.idleRpm) /
-                    (profile.redlineRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
+                    (profile.maxRpm - profile.idleRpm).coerceAtLeast(500f)).coerceIn(0f, 1f)
                 val cutoff = (minCutoffHz + (15000f - minCutoffHz) * (0.20f * rpmNorm + 0.80f * smoothedLoad))
                     .coerceIn(800f, sampleRate * 0.44f)
                 updateLowPassCoeffs(cutoff, q = 0.707f)
