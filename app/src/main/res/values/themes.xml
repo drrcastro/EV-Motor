@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.EvMotor" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ev_bg</item>
+        <item name="android:statusBarColor">@color/ev_bg</item>
+        <item name="android:navigationBarColor">@color/ev_bg</item>
+    </style>
+</resources>

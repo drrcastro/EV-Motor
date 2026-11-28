@@ -1,0 +1,695 @@
+package com.evmotor.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.evmotor.app.model.EngineProfile
+import com.evmotor.app.model.EngineState
+import com.evmotor.app.model.ShifterPosition
+import com.evmotor.app.obd.ObdConnectionState
+import com.evmotor.app.ui.theme.EvColors
+import com.evmotor.app.viewmodel.DataSourceMode
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@Composable
+fun CockpitScreen(
+    engineState: EngineState,
+    selectedProfile: EngineProfile,
+    dataSourceMode: DataSourceMode,
+    obdState: ObdConnectionState,
+    canHz: Int,
+    isAudioRunning: Boolean,
+    masterVolume: Float,
+    simThrottle: Float,
+    simBrake: Float,
+    simShifter: ShifterPosition,
+    onSelectDataSource: (DataSourceMode) -> Unit,
+    onSelectProfile: (EngineProfile) -> Unit,
+    onToggleAudio: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onToggleManualMode: (Boolean) -> Unit,
+    onShiftUp: () -> Unit,
+    onShiftDown: () -> Unit,
+    onSimThrottleChange: (Float) -> Unit,
+    onSimBrakeChange: (Float) -> Unit,
+    onSimShifterChange: (ShifterPosition) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Source selector + status badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DataSourceMode.entries.forEach { mode ->
+                    val selected = mode == dataSourceMode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectDataSource(mode) },
+                        label = {
+                            Text(
+                                text = mode.label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EvColors.SecondaryCyan.copy(alpha = 0.2f),
+                            selectedLabelColor = EvColors.SecondaryCyan
+                        )
+                    )
+                }
+            }
+
+            ObdMiniBadge(
+                dataSourceMode = dataSourceMode,
+                obdState = obdState,
+                canHz = canHz
+            )
+        }
+
+        // Main Tachometer Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = EvColors.Surface),
+            border = BorderStroke(1.dp, EvColors.Border),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                TachometerGauge(
+                    rpm = engineState.rpm,
+                    redlineRpm = selectedProfile.redlineRpm,
+                    gear = engineState.gear,
+                    shifter = engineState.shifter,
+                    speedKmh = engineState.speedKmh,
+                    isShiftCut = engineState.isShiftCut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Telemetry bars
+                TelemetryBar(
+                    label = "Acelerador",
+                    valueText = "${engineState.throttlePercent.roundToInt()}%",
+                    progress = engineState.throttlePercent / 100f,
+                    color = EvColors.PrimaryOrange
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                TelemetryBar(
+                    label = "Travão",
+                    valueText = "${engineState.brakePercent.roundToInt()}%",
+                    progress = engineState.brakePercent / 100f,
+                    color = EvColors.Redline
+                )
+                if (selectedProfile.hasTurbo) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TelemetryBar(
+                        label = "Turbo Boost",
+                        valueText = "%.2f bar".format(engineState.turboBoost * 1.45f),
+                        progress = engineState.turboBoost,
+                        color = EvColors.SecondaryCyan
+                    )
+                }
+            }
+        }
+
+        // Engine Start/Stop + Volume + Transmission controls
+        Card(
+            colors = CardDefaults.cardColors(containerColor = EvColors.Surface),
+            border = BorderStroke(1.dp, EvColors.Border),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onToggleAudio,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAudioRunning) EvColors.Redline else EvColors.PrimaryOrange
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isAudioRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isAudioRunning) "DESLIGAR SOM" else "LIGAR MOTOR",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Manual",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = EvColors.TextMuted
+                        )
+                        Switch(
+                            checked = engineState.manualMode,
+                            onCheckedChange = onToggleManualMode,
+                            colors = SwitchDefaults.colors(checkedTrackColor = EvColors.PrimaryOrange)
+                        )
+                    }
+                }
+
+                if (engineState.manualMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onShiftDown,
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, EvColors.SecondaryCyan)
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = EvColors.SecondaryCyan)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reduzir (-)", color = EvColors.SecondaryCyan)
+                        }
+                        OutlinedButton(
+                            onClick = onShiftUp,
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, EvColors.PrimaryOrange)
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, tint = EvColors.PrimaryOrange)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Subir (+)", color = EvColors.PrimaryOrange)
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Volume",
+                        tint = EvColors.TextMuted
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Slider(
+                        value = masterVolume,
+                        onValueChange = onVolumeChange,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = EvColors.PrimaryOrange,
+                            activeTrackColor = EvColors.PrimaryOrange
+                        )
+                    )
+                    Text(
+                        text = "${(masterVolume * 100).roundToInt()}%",
+                        fontFamily = FontFamily.Monospace,
+                        color = EvColors.TextPrimary,
+                        modifier = Modifier.width(44.dp)
+                    )
+                }
+            }
+        }
+
+        // Engine Profile Selector
+        Text(
+            text = "Perfil de Motor",
+            style = MaterialTheme.typography.titleSmall,
+            color = EvColors.TextMuted
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            EngineProfile.ALL.forEach { profile ->
+                val isSelected = profile.id == selectedProfile.id
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) EvColors.PrimaryOrange.copy(alpha = 0.16f) else EvColors.Surface,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) EvColors.PrimaryOrange else EvColors.Border
+                    ),
+                    modifier = Modifier
+                        .width(175.dp)
+                        .clickable { onSelectProfile(profile) }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = profile.name,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) EvColors.PrimaryOrange else EvColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = profile.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EvColors.TextMuted,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+        }
+
+        // Built-in Simulator Controls (only shown in Simulator mode)
+        if (dataSourceMode == DataSourceMode.SIMULATOR) {
+            SimulatorControlsCard(
+                throttle = simThrottle,
+                brake = simBrake,
+                shifter = simShifter,
+                onThrottleChange = onSimThrottleChange,
+                onBrakeChange = onSimBrakeChange,
+                onShifterChange = onSimShifterChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun ObdMiniBadge(
+    dataSourceMode: DataSourceMode,
+    obdState: ObdConnectionState,
+    canHz: Int
+) {
+    val (dotColor, text) = when {
+        dataSourceMode == DataSourceMode.SIMULATOR -> EvColors.SecondaryCyan to "SIM 100 Hz"
+        obdState == ObdConnectionState.CONNECTED -> EvColors.GreenOk to "CAN ${canHz} Hz"
+        obdState == ObdConnectionState.CONNECTING || obdState == ObdConnectionState.INITIALIZING ->
+            EvColors.AmberWarn to "A ligar..."
+        obdState == ObdConnectionState.ERROR -> EvColors.Redline to "Erro OBD"
+        else -> EvColors.TextMuted to "Desligado"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = EvColors.SurfaceVariant,
+        border = BorderStroke(1.dp, EvColors.Border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                color = EvColors.TextPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun TachometerGauge(
+    rpm: Float,
+    redlineRpm: Float,
+    gear: Int,
+    shifter: ShifterPosition,
+    speedKmh: Float,
+    isShiftCut: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rpmFraction = (rpm / redlineRpm).coerceIn(0f, 1f)
+    val gearText = when (shifter) {
+        ShifterPosition.PARK -> "P"
+        ShifterPosition.REVERSE -> "R"
+        ShifterPosition.NEUTRAL -> "N"
+        ShifterPosition.DRIVE, ShifterPosition.ECO, ShifterPosition.UNKNOWN -> gear.toString()
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val diameter = size.minDimension * 0.92f
+            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f + 12f)
+            val arcSize = Size(diameter, diameter)
+            val strokeWidth = 18.dp.toPx()
+
+            val startAngle = 140f
+            val totalSweep = 260f
+
+            // Background track
+            drawArc(
+                color = EvColors.SurfaceVariant,
+                startAngle = startAngle,
+                sweepAngle = totalSweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Redline zone (last 15%)
+            val redlineSweep = totalSweep * 0.15f
+            drawArc(
+                color = EvColors.Redline.copy(alpha = 0.35f),
+                startAngle = startAngle + totalSweep - redlineSweep,
+                sweepAngle = redlineSweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Active RPM sweep
+            val activeColor = when {
+                rpmFraction > 0.88f -> EvColors.Redline
+                rpmFraction > 0.68f -> EvColors.PrimaryOrange
+                else -> EvColors.SecondaryCyan
+            }
+            drawArc(
+                brush = Brush.sweepGradient(
+                    colors = listOf(EvColors.SecondaryCyan, EvColors.PrimaryOrange, activeColor)
+                ),
+                startAngle = startAngle,
+                sweepAngle = totalSweep * rpmFraction,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Tick marks
+            val radius = diameter / 2f
+            val center = Offset(topLeft.x + radius, topLeft.y + radius)
+            val ticks = 8
+            for (i in 0..ticks) {
+                val angleDeg = startAngle + (totalSweep / ticks) * i
+                val rad = Math.toRadians(angleDeg.toDouble())
+                val inner = radius - strokeWidth * 0.85f
+                val outer = radius + strokeWidth * 0.15f
+                drawLine(
+                    color = if (i >= ticks - 1) EvColors.Redline else EvColors.TextMuted.copy(alpha = 0.6f),
+                    start = Offset(
+                        center.x + (inner * cos(rad)).toFloat(),
+                        center.y + (inner * sin(rad)).toFloat()
+                    ),
+                    end = Offset(
+                        center.x + (outer * cos(rad)).toFloat(),
+                        center.y + (outer * sin(rad)).toFloat()
+                    ),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = gearText,
+                fontSize = 44.sp,
+                fontWeight = FontWeight.Black,
+                color = if (isShiftCut) EvColors.PrimaryOrange else EvColors.TextPrimary
+            )
+            Text(
+                text = "${rpm.roundToInt()} RPM",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (rpmFraction > 0.88f) EvColors.Redline else EvColors.SecondaryCyan
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "${speedKmh.roundToInt()} km/h",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                color = EvColors.TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryBar(
+    label: String,
+    valueText: String,
+    progress: Float,
+    color: Color
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodySmall, color = EvColors.TextMuted)
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = EvColors.TextPrimary
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = color,
+            trackColor = EvColors.SurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SimulatorControlsCard(
+    throttle: Float,
+    brake: Float,
+    shifter: ShifterPosition,
+    onThrottleChange: (Float) -> Unit,
+    onBrakeChange: (Float) -> Unit,
+    onShifterChange: (ShifterPosition) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = EvColors.Surface),
+        border = BorderStroke(1.dp, EvColors.Border),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Simulador de Pedais (Teste em Casa)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        ShifterPosition.PARK,
+                        ShifterPosition.REVERSE,
+                        ShifterPosition.NEUTRAL,
+                        ShifterPosition.DRIVE
+                    ).forEach { pos ->
+                        val active = shifter == pos
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) EvColors.SecondaryCyan.copy(alpha = 0.22f) else EvColors.SurfaceVariant,
+                            border = BorderStroke(1.dp, if (active) EvColors.SecondaryCyan else EvColors.Border),
+                            modifier = Modifier.clickable { onShifterChange(pos) }
+                        ) {
+                            Text(
+                                text = pos.label,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) EvColors.SecondaryCyan else EvColors.TextMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hold-to-rev / pedal buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EvColors.Redline.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, EvColors.Redline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    onBrakeChange(90f)
+                                    tryAwaitRelease()
+                                    onBrakeChange(0f)
+                                }
+                            )
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("SEGURAR TRAVÃO", fontWeight = FontWeight.Bold, color = EvColors.Redline)
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EvColors.PrimaryOrange.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, EvColors.PrimaryOrange),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(46.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    onThrottleChange(100f)
+                                    tryAwaitRelease()
+                                    onThrottleChange(0f)
+                                }
+                            )
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("ACELERAR A FUNDO", fontWeight = FontWeight.Bold, color = EvColors.PrimaryOrange)
+                    }
+                }
+            }
+
+            // Fine sliders for steady cruising
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Pedal ${throttle.roundToInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(86.dp)
+                )
+                Slider(
+                    value = throttle,
+                    onValueChange = onThrottleChange,
+                    valueRange = 0f..100f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = EvColors.PrimaryOrange,
+                        activeTrackColor = EvColors.PrimaryOrange
+                    )
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Travão ${brake.roundToInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(86.dp)
+                )
+                Slider(
+                    value = brake,
+                    onValueChange = onBrakeChange,
+                    valueRange = 0f..100f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = EvColors.Redline,
+                        activeTrackColor = EvColors.Redline
+                    )
+                )
+            }
+        }
+    }
+}
