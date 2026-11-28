@@ -274,9 +274,9 @@ class SampleBankAudioEngine(
             val eqLow = processLowShelf(coreSample)
             val eqFiltered = processLowPass(eqLow)
 
-            val presence = (0.62f + 0.48f * smoothedLoad) * shiftCutGain * startGate * smoothedVolume
+            val presence = (1.25f + 1.05f * smoothedLoad) * 1.45f * shiftCutGain * startGate * smoothedVolume
             val outSample = softSafetyLimit(eqFiltered * presence)
-            val pcm = (outSample * 31000f).toInt()
+            val pcm = (outSample * 32500f).toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
 
@@ -287,14 +287,14 @@ class SampleBankAudioEngine(
     }
 
     /**
-     * Completely linear below |x| <= 0.85, smoothly compresses peaks above 0.85
-     * without introducing harmonic buzz into quiet/cruising ranges.
+     * Completely linear below |x| <= 0.78, smoothly compresses peaks up to 0.99
+     * for loud media-level playback without harsh clipping.
      */
     private fun softSafetyLimit(x: Float): Float {
         val ax = abs(x)
-        if (ax <= 0.85f) return x
-        val excess = ax - 0.85f
-        val compressed = 0.85f + 0.15f * tanh((excess / 0.15f).toDouble()).toFloat()
+        if (ax <= 0.78f) return x
+        val excess = ax - 0.78f
+        val compressed = 0.78f + 0.21f * tanh((excess / 0.21f).toDouble()).toFloat()
         return if (x >= 0f) compressed else -compressed
     }
 

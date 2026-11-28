@@ -71,8 +71,11 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     private val _isAudioRunning = MutableStateFlow(false)
     val isAudioRunning: StateFlow<Boolean> = _isAudioRunning.asStateFlow()
 
-    private val _masterVolume = MutableStateFlow(0.85f)
+    private val _masterVolume = MutableStateFlow(1.0f)
     val masterVolume: StateFlow<Float> = _masterVolume.asStateFlow()
+
+    private val _loudnessBoostEnabled = MutableStateFlow(true)
+    val loudnessBoostEnabled: StateFlow<Boolean> = _loudnessBoostEnabled.asStateFlow()
 
     private val _exhaustMode = MutableStateFlow(ExhaustMode.SPORT)
     val exhaustMode: StateFlow<ExhaustMode> = _exhaustMode.asStateFlow()
@@ -80,7 +83,7 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     private val _speedScale = MutableStateFlow(LeafCanParser.DEFAULT_SPEED_SCALE)
     val speedScale: StateFlow<Float> = _speedScale.asStateFlow()
 
-    private val _obdReadMode = MutableStateFlow(ObdReadMode.PASSIVE_FILTERED)
+    private val _obdReadMode = MutableStateFlow(ObdReadMode.LEAF_ZE1_UDS)
     val obdReadMode: StateFlow<ObdReadMode> = _obdReadMode.asStateFlow()
 
     private val _pairedDevices = MutableStateFlow<List<PairedBtDevice>>(emptyList())
@@ -118,6 +121,7 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         audioPlayer.setVolume(_masterVolume.value)
+        audioPlayer.setLoudnessBoost(_loudnessBoostEnabled.value)
         refreshPairedDevices()
         initSoundPacks()
         startPhysicsLoop()
@@ -286,10 +290,16 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
         } else {
             audioPlayer.setProfile(_selectedProfile.value)
             audioPlayer.setVolume(_masterVolume.value)
+            audioPlayer.setLoudnessBoost(_loudnessBoostEnabled.value)
             physics.triggerEngineStart()
             audioPlayer.start()
             _isAudioRunning.value = true
         }
+    }
+
+    fun setLoudnessBoost(enabled: Boolean) {
+        _loudnessBoostEnabled.value = enabled
+        audioPlayer.setLoudnessBoost(enabled)
     }
 
     fun setExhaustMode(mode: ExhaustMode) {

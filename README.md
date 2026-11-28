@@ -18,7 +18,7 @@ Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétr
 - **3 Modos de Telemetria:**
   - **Simulador:** pedais no ecrã para testar em casa sem estar ligado ao carro.
   - **Sensores (GPS + Acelerómetro 100 Hz):** funciona em **qualquer EV sem OBD2**! Funde a força G longitudinal a 100 Hz com correção GPS a 1 Hz, filtro anti-lombas/curvas, *ZUPT* nos semáforos e botão **"Calibrar Frente"**.
-  - **OBD2 Leaf ZE1 (+ Fusão Híbrida opcional):** leitura passiva CAR-CAN a 500 kbps no Vgate iCar Pro 2S (`0x180`, `0x284`, `0x292`, `0x421`), com fusão opcional do acelerómetro para eliminar qualquer *lag* em adaptadores mais lentos.
+  - **OBD2 Leaf ZE1 (+ Fusão Híbrida opcional):** usa por defeito **polling ativo UDS Mode 22 (`0x797 → 0x79A`)** compatível com o gateway OBD2 do Leaf ZE1 (velocidade, potência/pedal, travagem regenerativa e alavanca), mais modos passivos e fusão opcional com o acelerómetro.
 
 ---
 

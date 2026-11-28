@@ -131,7 +131,7 @@ object WavLoader {
             applyGentleLowPass(mono, sampleRate, deHissCutoffHz)
         }
 
-        normalizeRms(mono, targetRms = 0.24f)
+        normalizeRms(mono, targetRms = 0.42f)
 
         val finalSamples = if (loopable && mono.size > 512) {
             makeSeamlessLoop(mono)
@@ -179,7 +179,7 @@ object WavLoader {
         val rms = sqrt(sumSq / samples.size.toDouble()).toFloat()
         if (rms <= 0.004f) return
 
-        val gain = (targetRms / rms).coerceIn(0.25f, 3.5f)
+        val gain = (targetRms / rms).coerceIn(0.25f, 4.5f)
         var peak = 0f
         for (i in samples.indices) {
             val scaled = samples[i] * gain

@@ -2,6 +2,7 @@ package com.evmotor.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -49,6 +50,7 @@ import com.evmotor.app.viewmodel.EvMotorViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         setContent {
             EvMotorTheme {
                 EvMotorApp(
@@ -142,6 +144,7 @@ fun EvMotorApp(
     val engineState by vm.engineState.collectAsState()
     val isAudioRunning by vm.isAudioRunning.collectAsState()
     val masterVolume by vm.masterVolume.collectAsState()
+    val loudnessBoostEnabled by vm.loudnessBoostEnabled.collectAsState()
     val exhaustMode by vm.exhaustMode.collectAsState()
     val sensorSnapshot by vm.sensorSnapshot.collectAsState()
     val maxAccelG by vm.maxAccelG.collectAsState()
@@ -238,6 +241,7 @@ fun EvMotorApp(
                 canHz = canHz,
                 isAudioRunning = isAudioRunning,
                 masterVolume = masterVolume,
+                loudnessBoostEnabled = loudnessBoostEnabled,
                 exhaustMode = exhaustMode,
                 sensorSnapshot = sensorSnapshot,
                 maxAccelG = maxAccelG,
@@ -268,6 +272,7 @@ fun EvMotorApp(
                 onDismissImportMessage = vm::dismissImportMessage,
                 onToggleAudio = vm::toggleAudio,
                 onVolumeChange = vm::setMasterVolume,
+                onLoudnessBoostChange = vm::setLoudnessBoost,
                 onExhaustModeChange = vm::setExhaustMode,
                 onToggleManualMode = vm::setManualMode,
                 onShiftUp = vm::shiftUp,
@@ -308,7 +313,7 @@ fun EvMotorApp(
                 logPaused = logPaused,
                 onToggleSniffer = {
                     val next = if (obdReadMode == ObdReadMode.RAW_SNIFFER) {
-                        ObdReadMode.PASSIVE_FILTERED
+                        ObdReadMode.LEAF_ZE1_UDS
                     } else {
                         ObdReadMode.RAW_SNIFFER
                     }

@@ -91,6 +91,7 @@ fun CockpitScreen(
     canHz: Int,
     isAudioRunning: Boolean,
     masterVolume: Float,
+    loudnessBoostEnabled: Boolean,
     exhaustMode: ExhaustMode,
     sensorSnapshot: SensorFusionSnapshot,
     maxAccelG: Float,
@@ -110,6 +111,7 @@ fun CockpitScreen(
     onDismissImportMessage: () -> Unit,
     onToggleAudio: () -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onLoudnessBoostChange: (Boolean) -> Unit,
     onExhaustModeChange: (ExhaustMode) -> Unit,
     onToggleManualMode: (Boolean) -> Unit,
     onShiftUp: () -> Unit,
@@ -320,8 +322,31 @@ fun CockpitScreen(
                         text = "${(masterVolume * 100).roundToInt()}%",
                         fontFamily = FontFamily.Monospace,
                         color = EvColors.TextPrimary,
-                        modifier = Modifier.width(44.dp)
+                        modifier = Modifier.width(42.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (loudnessBoostEnabled) {
+                            EvColors.PrimaryOrange.copy(alpha = 0.22f)
+                        } else {
+                            EvColors.SurfaceVariant
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (loudnessBoostEnabled) EvColors.PrimaryOrange else EvColors.Border
+                        ),
+                        modifier = Modifier.clickable { onLoudnessBoostChange(!loudnessBoostEnabled) }
+                    ) {
+                        Text(
+                            text = "+6dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = if (loudnessBoostEnabled) EvColors.PrimaryOrange else EvColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 // Exhaust Mode selector: Normal / Sport / Race

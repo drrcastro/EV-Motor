@@ -260,7 +260,11 @@ fun ObdScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                listOf(ObdReadMode.PASSIVE_FILTERED, ObdReadMode.CYCLIC_ATCRA).forEach { mode ->
+                listOf(
+                    ObdReadMode.LEAF_ZE1_UDS,
+                    ObdReadMode.PASSIVE_FILTERED,
+                    ObdReadMode.CYCLIC_ATCRA
+                ).forEach { mode ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

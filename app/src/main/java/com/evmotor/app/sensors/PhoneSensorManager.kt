@@ -65,6 +65,7 @@ class PhoneSensorManager(context: Context) : SensorEventListener, LocationListen
 
         val lm = locationManager
         if (needGps && lm != null && !gpsRegistered) {
+            var registeredAny = false
             try {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     lm.requestLocationUpdates(
@@ -74,13 +75,26 @@ class PhoneSensorManager(context: Context) : SensorEventListener, LocationListen
                         this,
                         Looper.getMainLooper()
                     )
-                    gpsRegistered = true
+                    registeredAny = true
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                    lm.allProviders.contains(LocationManager.FUSED_PROVIDER)
+                ) {
+                    lm.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        250L,
+                        0f,
+                        this,
+                        Looper.getMainLooper()
+                    )
+                    registeredAny = true
                 }
             } catch (_: SecurityException) {
                 // Handled gracefully by UI permission prompt
             } catch (_: IllegalArgumentException) {
                 // Provider unavailable on emulator/device
             }
+            gpsRegistered = registeredAny
         } else if (!needGps && gpsRegistered) {
             stopGpsOnly()
         }

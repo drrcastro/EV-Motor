@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.util.Log
 import com.evmotor.app.model.VehicleTelemetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,9 +19,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 enum class ObdConnectionState {
@@ -32,17 +37,21 @@ enum class ObdConnectionState {
 }
 
 enum class ObdReadMode(val title: String, val description: String) {
+    LEAF_ZE1_UDS(
+        title = "Leaf ZE1 UDS (Recomendado • 797)",
+        description = "Polling ativo UDS (velocidade, potência/pedal e alavanca) compatível com o gateway OBD2 do Leaf ZE1."
+    ),
     PASSIVE_FILTERED(
         title = "Passivo Rápido (0x180 + 0x284)",
-        description = "Máxima fluidez no iCar Pro 2S: escuta só Pedal e Velocidade com filtro por hardware."
+        description = "Escuta passiva CAR-CAN (pode ser bloqueada pelo gateway em alguns ZE1)."
     ),
     CYCLIC_ATCRA(
-        title = "Alternado Completo (+ Travão/Alavanca)",
-        description = "Captura Pedal, Velocidade, Travão (0x292) e Alavanca (0x421) sem encher o buffer."
+        title = "Alternado Passivo (+ Travão/Alavanca)",
+        description = "Alterna ATCRA 180/284/292/421 para carros sem gateway bloqueado."
     ),
     RAW_SNIFFER(
         title = "Sniffer Livre (Diagnóstico)",
-        description = "Escuta todo o barramento CAR-CAN para validar IDs no ecrã CAN Debug."
+        description = "Escuta todo o barramento visível para validar IDs no ecrã CAN Debug."
     )
 }
 
@@ -54,13 +63,17 @@ data class PairedBtDevice(
 
 /**
  * Bluetooth Classic SPP client for ELM327 / Vgate iCar Pro 2S ("Android-Vlink")
- * streaming Nissan Leaf ZE1 CAR-CAN frames (500 kbps, 11-bit).
+ * supporting Nissan Leaf ZE1 active UDS Mode 22 polling (0x797 -> 0x79A) and
+ * passive CAR-CAN streaming (500 kbps, 11-bit), with persistent session log.
  */
 class ObdBluetoothManager(
     context: Context,
     private val scope: CoroutineScope
 ) {
     private val appContext = context.applicationContext
+    private val sessionLogFile = File(appContext.filesDir, "obd_session.log")
+    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+
     private val bluetoothManager =
         appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter?
@@ -91,7 +104,7 @@ class ObdBluetoothManager(
     var speedScale: Float = LeafCanParser.DEFAULT_SPEED_SCALE
 
     @Volatile
-    var readMode: ObdReadMode = ObdReadMode.PASSIVE_FILTERED
+    var readMode: ObdReadMode = ObdReadMode.LEAF_ZE1_UDS
         set(value) {
             if (field != value) {
                 field = value
@@ -113,6 +126,10 @@ class ObdBluetoothManager(
 
     private val logRing = ArrayDeque<String>(MAX_LOG_LINES)
     private val framesMap = LinkedHashMap<Int, CanFrame>(16)
+
+    init {
+        preloadRecentLogs()
+    }
 
     fun isBluetoothAvailable(): Boolean = bluetoothAdapter != null
 
@@ -168,9 +185,8 @@ class ObdBluetoothManager(
                 }
 
                 val device: BluetoothDevice = adapter.getRemoteDevice(address)
-                socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                socket = connectSppWithFallback(device)
                 activeSocket = socket
-                socket.connect()
 
                 _connectionState.value = ObdConnectionState.INITIALIZING
                 appendLog("Ligação SPP estabelecida. A inicializar ELM327 / iCar Pro 2S...")
@@ -181,7 +197,7 @@ class ObdBluetoothManager(
                 initializeElm327(input, output)
 
                 _connectionState.value = ObdConnectionState.CONNECTED
-                appendLog("Pronto! A ler barramento CAR-CAN do Nissan Leaf ZE1 (500 kbps).")
+                appendLog("Pronto! Modo ativo: ${readMode.title}")
 
                 runStreamingLoop(input, output)
             } catch (_: CancellationException) {
@@ -209,6 +225,22 @@ class ObdBluetoothManager(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun connectSppWithFallback(device: BluetoothDevice): BluetoothSocket {
+        var primary: BluetoothSocket? = null
+        try {
+            primary = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            primary.connect()
+            return primary
+        } catch (firstErr: IOException) {
+            closeSocketQuietly(primary)
+            appendLog("SPP seguro falhou (${firstErr.message}), a tentar modo direto...")
+            val fallback = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+            fallback.connect()
+            return fallback
+        }
+    }
+
     fun disconnect() {
         connectionJob?.cancel()
         connectionJob = null
@@ -231,6 +263,11 @@ class ObdBluetoothManager(
         synchronized(logRing) {
             logRing.clear()
             _debugLogs.value = emptyList()
+            try {
+                sessionLogFile.writeText("")
+            } catch (_: IOException) {
+                // Ignore
+            }
         }
     }
 
@@ -242,6 +279,8 @@ class ObdBluetoothManager(
         sendCommand(output, input, "ATH1", timeoutMs = 800)
         sendCommand(output, input, "ATSP6", timeoutMs = 800)
         sendCommand(output, input, "ATCAF0", timeoutMs = 800)
+        sendCommand(output, input, "ATAT2", timeoutMs = 600)
+        sendCommand(output, input, "ATST14", timeoutMs = 600)
     }
 
     private suspend fun runStreamingLoop(input: InputStream, output: OutputStream) {
@@ -249,7 +288,7 @@ class ObdBluetoothManager(
         var lastHzTickMs = System.currentTimeMillis()
         var lastMapPublishMs = 0L
 
-        fun recordFrame(line: String, now: Long) {
+        fun recordFrame(line: String, now: Long, logFrame: Boolean = true) {
             val frame = LeafCanParser.parseRawLine(line, now)
             if (frame != null) {
                 frameCounter++
@@ -262,7 +301,7 @@ class ObdBluetoothManager(
                     }
                 }
             }
-            if (!logPaused && line.isNotBlank()) {
+            if (logFrame && !logPaused && line.isNotBlank()) {
                 appendLog(line)
             }
             if (now - lastHzTickMs >= 1000L) {
@@ -285,10 +324,89 @@ class ObdBluetoothManager(
 
             modeChanged = false
             when (readMode) {
+                ObdReadMode.LEAF_ZE1_UDS -> {
+                    // Active UDS Mode 22 polling against Leaf VCM (0x797 -> 0x79A)
+                    sendCommand(output, input, "ATAR", timeoutMs = 500)
+                    sendCommand(output, input, "ATSH797", timeoutMs = 500)
+                    sendCommand(output, input, "ATCRA79A", timeoutMs = 500)
+                    sendCommand(output, input, "ATFCSH797", timeoutMs = 500)
+                    sendCommand(output, input, "ATFCSD300000", timeoutMs = 500)
+                    sendCommand(output, input, "ATFCSM1", timeoutMs = 500)
+                    sendCommand(output, input, "0210C0", timeoutMs = 600)
+
+                    var cycle = 0
+                    var noDataStreak = 0
+                    while (scope.isActive && !modeChanged && !pendingDeepSleepDisable) {
+                        val speedResp = sendCommand(
+                            output, input, "0322121A1",
+                            timeoutMs = 220,
+                            quiet = cycle > 2
+                        )
+                        val now1 = System.currentTimeMillis()
+                        var gotAny = false
+                        for (rawLine in speedResp.split('\r', '\n')) {
+                            val trimmed = rawLine.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val f = LeafCanParser.parseRawLine(trimmed, now1)
+                                if (f != null) gotAny = true
+                                recordFrame(trimmed, now1, logFrame = cycle < 2)
+                            }
+                        }
+
+                        val powerResp = sendCommand(
+                            output, input, "032211461",
+                            timeoutMs = 220,
+                            quiet = cycle > 2
+                        )
+                        val now2 = System.currentTimeMillis()
+                        for (rawLine in powerResp.split('\r', '\n')) {
+                            val trimmed = rawLine.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val f = LeafCanParser.parseRawLine(trimmed, now2)
+                                if (f != null) gotAny = true
+                                recordFrame(trimmed, now2, logFrame = cycle < 2)
+                            }
+                        }
+
+                        if (cycle % 8 == 0) {
+                            val gearResp = sendCommand(
+                                output, input, "032211561",
+                                timeoutMs = 220,
+                                quiet = cycle > 2
+                            )
+                            val now3 = System.currentTimeMillis()
+                            for (rawLine in gearResp.split('\r', '\n')) {
+                                val trimmed = rawLine.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    recordFrame(trimmed, now3, logFrame = cycle < 2)
+                                }
+                            }
+                        }
+
+                        if (cycle > 0 && cycle % 40 == 0) {
+                            sendCommand(output, input, "0210C0", timeoutMs = 250, quiet = true)
+                        }
+
+                        if (!gotAny) {
+                            noDataStreak++
+                            if (noDataStreak == 10) {
+                                appendLog("Sem resposta UDS 79A — verifica se o Leaf está ligado (READY/ON).")
+                                sendCommand(output, input, "0210C0", timeoutMs = 500)
+                                noDataStreak = 0
+                            }
+                        } else {
+                            noDataStreak = 0
+                        }
+
+                        cycle++
+                        delay(4)
+                    }
+                    sendCommand(output, input, "ATAR", timeoutMs = 400, quiet = true)
+                }
+
                 ObdReadMode.PASSIVE_FILTERED -> {
-                    // Passes 0x180 & 0x284 (and narrow family) via hardware mask
-                    sendCommand(output, input, "ATCF 080", timeoutMs = 600)
-                    sendCommand(output, input, "ATCM 4FB", timeoutMs = 600)
+                    sendCommand(output, input, "ATCF080", timeoutMs = 600)
+                    sendCommand(output, input, "ATCM4FB", timeoutMs = 600)
                     writeLine(output, "ATMA")
 
                     readMonitorStream(input) { line, now ->
@@ -306,8 +424,8 @@ class ObdBluetoothManager(
                 }
 
                 ObdReadMode.RAW_SNIFFER -> {
-                    sendCommand(output, input, "ATCF 000", timeoutMs = 600)
-                    sendCommand(output, input, "ATCM 000", timeoutMs = 600)
+                    sendCommand(output, input, "ATCF000", timeoutMs = 600)
+                    sendCommand(output, input, "ATCM000", timeoutMs = 600)
                     writeLine(output, "ATMA")
 
                     readMonitorStream(input) { line, now ->
@@ -328,13 +446,13 @@ class ObdBluetoothManager(
                     var cycle = 0
                     while (scope.isActive && !modeChanged && !pendingDeepSleepDisable) {
                         val targetId = when {
-                            cycle % 10 == 4 -> "292" // Brake pressure
-                            cycle % 10 == 9 -> "421" // Shifter position
-                            cycle % 2 == 0 -> "180"  // Throttle pedal
-                            else -> "284"            // Vehicle speed
+                            cycle % 10 == 4 -> "292"
+                            cycle % 10 == 9 -> "421"
+                            cycle % 2 == 0 -> "180"
+                            else -> "284"
                         }
                         cycle++
-                        sendCommand(output, input, "ATCRA $targetId", timeoutMs = 400, quiet = true)
+                        sendCommand(output, input, "ATCRA$targetId", timeoutMs = 400, quiet = true)
                         val lines = sendMonitorSingleFrame(output, input, timeoutMs = 120)
                         val now = System.currentTimeMillis()
                         for (line in lines) {
@@ -419,7 +537,6 @@ class ObdBluetoothManager(
             }
         }
 
-        // Stop monitor immediately with CR so ELM327 returns prompt
         output.write('\r'.code)
         output.flush()
         waitForPrompt(input, timeoutMs = 150)
@@ -469,7 +586,7 @@ class ObdBluetoothManager(
                 }
                 sb.append(ch)
             } else {
-                delay(4)
+                delay(3)
             }
         }
         return sb.toString().trim()
@@ -494,18 +611,45 @@ class ObdBluetoothManager(
         }
     }
 
+    private fun preloadRecentLogs() {
+        try {
+            if (!sessionLogFile.exists()) return
+            val lines = sessionLogFile.readLines().takeLast(MAX_LOG_LINES)
+            synchronized(logRing) {
+                logRing.clear()
+                lines.forEach { logRing.addLast(it) }
+                _debugLogs.value = logRing.toList()
+            }
+        } catch (_: IOException) {
+            // Ignore log read errors
+        }
+    }
+
     private fun appendLog(line: String) {
+        val stamped = "[${timeFormat.format(Date())}] $line"
+        Log.i("EvMotorOBD", stamped)
         synchronized(logRing) {
             if (logRing.size >= MAX_LOG_LINES) {
                 logRing.removeFirst()
             }
-            logRing.addLast(line)
+            logRing.addLast(stamped)
             _debugLogs.value = logRing.toList()
+            try {
+                if (sessionLogFile.length() > MAX_LOG_FILE_BYTES) {
+                    val kept = logRing.joinToString("\n", postfix = "\n")
+                    sessionLogFile.writeText(kept)
+                } else {
+                    sessionLogFile.appendText(stamped + "\n")
+                }
+            } catch (_: IOException) {
+                // Ignore disk write failure
+            }
         }
     }
 
     companion object {
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val MAX_LOG_LINES = 100
+        private const val MAX_LOG_FILE_BYTES = 65536L
     }
 }

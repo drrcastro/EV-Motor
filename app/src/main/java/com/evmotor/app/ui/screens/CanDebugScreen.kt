@@ -58,31 +58,33 @@ fun CanDebugScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Sinais Descodificados (Leaf ZE1 CAR-CAN)",
+                    text = "Sinais Descodificados (Leaf ZE1 UDS / CAR-CAN)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
                 SignalRow(
-                    idHex = "0x180",
-                    label = "Pedal (Byte 5 × 0.5)",
+                    idHex = "0x79A / 0x180",
+                    label = "Pedal / Potência Motor",
                     value = "${telemetry.throttlePercent.roundToInt()}%",
-                    rawBytes = latestFramesById[LeafCanParser.CAN_ID_THROTTLE]?.hexBytes() ?: "—"
+                    rawBytes = latestFramesById[LeafCanParser.CAN_ID_VCM_RESPONSE]?.hexBytes()
+                        ?: latestFramesById[LeafCanParser.CAN_ID_THROTTLE]?.hexBytes() ?: "—"
                 )
                 SignalRow(
-                    idHex = "0x284",
-                    label = "Velocidade (Bytes 4–5)",
+                    idHex = "0x79A / 0x284",
+                    label = "Velocidade do Veículo",
                     value = "%.1f km/h".format(telemetry.speedKmh),
-                    rawBytes = latestFramesById[LeafCanParser.CAN_ID_SPEED]?.hexBytes() ?: "—"
+                    rawBytes = latestFramesById[LeafCanParser.CAN_ID_VCM_RESPONSE]?.hexBytes()
+                        ?: latestFramesById[LeafCanParser.CAN_ID_SPEED]?.hexBytes() ?: "—"
                 )
                 SignalRow(
-                    idHex = "0x292",
-                    label = "Travão (Byte 6)",
+                    idHex = "0x79A / 0x292",
+                    label = "Travão / Regeneração",
                     value = "${telemetry.brakePercent.roundToInt()}%",
                     rawBytes = latestFramesById[LeafCanParser.CAN_ID_BRAKE]?.hexBytes() ?: "—"
                 )
                 SignalRow(
-                    idHex = "0x421",
-                    label = "Alavanca (Byte 0)",
+                    idHex = "0x79A / 0x421",
+                    label = "Alavanca",
                     value = telemetry.shifter.label,
                     rawBytes = latestFramesById[LeafCanParser.CAN_ID_SHIFTER]?.hexBytes() ?: "—"
                 )
@@ -104,7 +106,7 @@ fun CanDebugScreen(
                 modifier = Modifier.weight(1.2f)
             ) {
                 Text(
-                    text = if (snifferActive) "Parar Sniffer" else "Sniffer Livre",
+                    text = if (snifferActive) "Voltar UDS" else "Sniffer Livre",
                     color = if (snifferActive) EvColors.PrimaryOrange else EvColors.TextPrimary
                 )
             }

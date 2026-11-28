@@ -3,6 +3,7 @@ package com.evmotor.app.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Process
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
@@ -10,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Low-latency stereo AudioTrack wrapper streaming either a multi-sample [LoadedSoundBank]
- * via [SampleBankAudioEngine] or the procedural [EngineAudioSynthesizer] fallback.
+ * via [SampleBankAudioEngine] or the procedural [EngineAudioSynthesizer] fallback,
+ * enhanced with optional [LoudnessEnhancer] headroom boost for car AUX/BT playback.
  */
 class EngineAudioPlayer {
     private val sampleEngine = SampleBankAudioEngine()
@@ -27,7 +29,10 @@ class EngineAudioPlayer {
     private var activeSoundBank: LoadedSoundBank? = null
 
     @Volatile
-    private var masterVolume: Float = 0.85f
+    private var masterVolume: Float = 1.0f
+
+    @Volatile
+    private var loudnessBoostEnabled: Boolean = true
 
     private var audioThread: Thread? = null
 
@@ -51,6 +56,10 @@ class EngineAudioPlayer {
 
     fun setVolume(volume: Float) {
         masterVolume = volume.coerceIn(0f, 1f)
+    }
+
+    fun setLoudnessBoost(enabled: Boolean) {
+        loudnessBoostEnabled = enabled
     }
 
     fun start() {
@@ -105,12 +114,36 @@ class EngineAudioPlayer {
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
 
+        var enhancer: LoudnessEnhancer? = null
+        var lastBoostState = loudnessBoostEnabled
+        try {
+            enhancer = LoudnessEnhancer(track.audioSessionId).apply {
+                setTargetGain(if (lastBoostState) BOOST_GAIN_MB else 0)
+                enabled = lastBoostState
+            }
+        } catch (_: Throwable) {
+            // Some devices may restrict LoudnessEnhancer; safe to proceed without it
+            enhancer = null
+        }
+
         val stereoBuffer = ShortArray(CHUNK_FRAMES * 2)
         val monoScratch = ShortArray(CHUNK_FRAMES)
 
         try {
+            track.setVolume(AudioTrack.getMaxVolume())
             track.play()
             while (running.get()) {
+                val boostNow = loudnessBoostEnabled
+                if (boostNow != lastBoostState && enhancer != null) {
+                    lastBoostState = boostNow
+                    try {
+                        enhancer.setTargetGain(if (boostNow) BOOST_GAIN_MB else 0)
+                        enhancer.enabled = boostNow
+                    } catch (_: Throwable) {
+                        // Ignore effect state error
+                    }
+                }
+
                 val bank = activeSoundBank
                 if (bank != null) {
                     sampleEngine.renderStereo(
@@ -142,6 +175,11 @@ class EngineAudioPlayer {
             }
         } finally {
             try {
+                enhancer?.release()
+            } catch (_: Throwable) {
+                // Ignore release error
+            }
+            try {
                 track.pause()
                 track.flush()
                 track.release()
@@ -154,5 +192,7 @@ class EngineAudioPlayer {
     companion object {
         // 256 stereo frames @ 44.1 kHz ≈ 5.8 ms per chunk
         private const val CHUNK_FRAMES = 256
+        // +6 dB clean loudness headroom (600 millibels)
+        private const val BOOST_GAIN_MB = 600
     }
 }
