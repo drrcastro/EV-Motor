@@ -12,6 +12,7 @@
   "hasTurbo": false,
   "exhaustPopIntensity": 0.75,
   "deHissCutoffHz": 0,
+  "pitchSensitivity": 1.0,
   "throttleOpen": "throttle_open.wav",
   "redline": "redline.wav",
   "burble": "burble.wav",

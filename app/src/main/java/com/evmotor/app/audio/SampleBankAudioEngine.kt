@@ -151,10 +151,11 @@ class SampleBankAudioEngine(
             ExhaustMode.RACE -> 4.5f
         }
         val minCutoffHz = when (mode) {
-            ExhaustMode.NORMAL -> 2400f
-            ExhaustMode.SPORT -> 3400f
-            ExhaustMode.RACE -> 5200f
+            ExhaustMode.NORMAL -> 3800f
+            ExhaustMode.SPORT -> 5400f
+            ExhaustMode.RACE -> 7500f
         }
+        val pitchSensitivity = bank.descriptor.pitchSensitivity.coerceIn(0.35f, 1.25f)
 
         for (i in 0 until frames) {
             smoothedRpm += (state.rpm - smoothedRpm) * 0.0034f
@@ -186,7 +187,8 @@ class SampleBankAudioEngine(
                 onGains[c] = g
                 if (g > 0.0004f) {
                     val clip = onClips[c]
-                    val ratio = (smoothedRpm / clip.rpm).coerceIn(0.35f, 2.35f)
+                    val rawRatio = smoothedRpm / clip.rpm
+                    val ratio = (1.0f + (rawRatio - 1.0f) * pitchSensitivity).coerceIn(0.65f, 2.85f)
                     val step = ratio.toDouble() * (clip.sampleRate.toDouble() / sampleRate.toDouble())
                     val p = advanceLoopPhase(onPhases[c], step, clip.samples.size)
                     onPhases[c] = p
@@ -202,7 +204,8 @@ class SampleBankAudioEngine(
                 offGains[c] = g
                 if (g > 0.0004f) {
                     val clip = offClips[c]
-                    val ratio = (smoothedRpm / clip.rpm).coerceIn(0.35f, 2.35f)
+                    val rawRatio = smoothedRpm / clip.rpm
+                    val ratio = (1.0f + (rawRatio - 1.0f) * pitchSensitivity).coerceIn(0.65f, 2.85f)
                     val step = ratio.toDouble() * (clip.sampleRate.toDouble() / sampleRate.toDouble())
                     val p = advanceLoopPhase(offPhases[c], step, clip.samples.size)
                     offPhases[c] = p

@@ -29,7 +29,8 @@ data class SoundPackDescriptor(
     val throttleOpenPath: String? = null,
     val redlinePath: String? = null,
     val burblePath: String? = null,
-    val deHissCutoffHz: Float = 0f
+    val deHissCutoffHz: Float = 0f,
+    val pitchSensitivity: Float = 1.0f
 ) {
     val totalWavCount: Int
         get() = onLoadEntries.size + offLoadEntries.size +

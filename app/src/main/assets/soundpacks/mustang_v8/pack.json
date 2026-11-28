@@ -11,12 +11,12 @@
   "finalDrive": 3.45,
   "hasTurbo": false,
   "exhaustPopIntensity": 0.85,
-  "deHissCutoffHz": 6800,
+  "deHissCutoffHz": 0,
+  "pitchSensitivity": 0.55,
   "burble": "burble.wav",
   "onLoad": [
-    {"rpm": 2200, "file": "on/4200.wav"}
+    {"rpm": 750, "file": "on/1100.wav"},
+    {"rpm": 3200, "file": "on/4200.wav"}
   ],
-  "offLoad": [
-    {"rpm": 1500, "file": "on/1100.wav"}
-  ]
+  "offLoad": []
 }

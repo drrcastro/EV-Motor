@@ -2,6 +2,7 @@ package com.evmotor.app.audio
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.evmotor.app.model.EngineProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +37,7 @@ object SoundPackManifestParser {
         val hasTurbo = obj.optBoolean("hasTurbo", false)
         val popIntensity = obj.optDouble("exhaustPopIntensity", 0.65).toFloat()
         val deHissCutoffHz = obj.optDouble("deHissCutoffHz", 0.0).toFloat()
+        val pitchSensitivity = obj.optDouble("pitchSensitivity", 1.0).toFloat()
 
         val ratiosArr = obj.optJSONArray("gearRatios")
         val gearRatios = if (ratiosArr != null && ratiosArr.length() > 0) {
@@ -77,7 +79,8 @@ object SoundPackManifestParser {
             throttleOpenPath = throttleOpen,
             redlinePath = redline,
             burblePath = burble,
-            deHissCutoffHz = deHissCutoffHz
+            deHissCutoffHz = deHissCutoffHz,
+            pitchSensitivity = pitchSensitivity
         )
     }
 
@@ -187,6 +190,7 @@ object SoundPackManifestParser {
         root.put("hasTurbo", p.hasTurbo)
         root.put("exhaustPopIntensity", p.exhaustPopIntensity.toDouble())
         root.put("deHissCutoffHz", descriptor.deHissCutoffHz.toDouble())
+        root.put("pitchSensitivity", descriptor.pitchSensitivity.toDouble())
         if (descriptor.throttleOpenPath != null) root.put("throttleOpen", descriptor.throttleOpenPath)
         if (descriptor.redlinePath != null) root.put("redline", descriptor.redlinePath)
         if (descriptor.burblePath != null) root.put("burble", descriptor.burblePath)
@@ -321,7 +325,8 @@ class SoundPackRepository(private val context: Context) {
                     samples = decoded.samples,
                     sampleRate = decoded.sampleRate
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("EvMotor", "Failed to decode ${descriptor.id}/${entry.relativePath}: ${e.message}")
                 null
             }
         }
@@ -359,7 +364,15 @@ class SoundPackRepository(private val context: Context) {
             }
         }
 
-        if (onClips.isEmpty() && offClips.isEmpty()) return null
+        if (onClips.isEmpty() && offClips.isEmpty()) {
+            Log.w("EvMotor", "No audio clips loaded for pack ${descriptor.id}")
+            return null
+        }
+
+        Log.i(
+            "EvMotor",
+            "Loaded pack '${descriptor.id}': on=${onClips.size}, off=${offClips.size}, pitchSens=${descriptor.pitchSensitivity}"
+        )
 
         return LoadedSoundBank(
             descriptor = descriptor,
