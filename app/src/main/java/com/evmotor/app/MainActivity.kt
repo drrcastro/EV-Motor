@@ -2,8 +2,10 @@ package com.evmotor.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -98,7 +100,20 @@ fun EvMotorApp(
         }
     }
 
+    val zipPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val displayName = queryDisplayName(context, uri)
+            vm.importSoundPackZip(uri, displayName)
+        }
+    }
+
     val dataSourceMode by vm.dataSourceMode.collectAsState()
+    val soundPacks by vm.soundPacks.collectAsState()
+    val selectedPack by vm.selectedPack.collectAsState()
+    val isLoadingPack by vm.isLoadingPack.collectAsState()
+    val importMessage by vm.importMessage.collectAsState()
     val selectedProfile by vm.selectedProfile.collectAsState()
     val engineState by vm.engineState.collectAsState()
     val isAudioRunning by vm.isAudioRunning.collectAsState()
@@ -186,6 +201,10 @@ fun EvMotorApp(
             0 -> CockpitScreen(
                 engineState = engineState,
                 selectedProfile = selectedProfile,
+                soundPacks = soundPacks,
+                selectedPack = selectedPack,
+                isLoadingPack = isLoadingPack,
+                importMessage = importMessage,
                 dataSourceMode = dataSourceMode,
                 obdState = obdState,
                 canHz = canHz,
@@ -195,7 +214,14 @@ fun EvMotorApp(
                 simBrake = simBrake,
                 simShifter = simShifter,
                 onSelectDataSource = vm::setDataSourceMode,
-                onSelectProfile = vm::selectProfile,
+                onSelectSoundPack = vm::selectSoundPack,
+                onImportSoundPackClick = {
+                    zipPickerLauncher.launch(
+                        arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                    )
+                },
+                onDeleteSoundPack = vm::deleteUserPack,
+                onDismissImportMessage = vm::dismissImportMessage,
                 onToggleAudio = vm::toggleAudio,
                 onVolumeChange = vm::setMasterVolume,
                 onToggleManualMode = vm::setManualMode,
@@ -247,4 +273,15 @@ fun EvMotorApp(
             )
         }
     }
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx)
+            }
+        }
+    return uri.lastPathSegment
 }

@@ -9,11 +9,12 @@ import com.evmotor.app.model.EngineState
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Low-latency AudioTrack wrapper that continuously streams synthesized engine audio
- * on a dedicated high-priority audio thread. Routes cleanly to AUX or Bluetooth A2DP.
+ * Low-latency stereo AudioTrack wrapper streaming either a multi-sample [LoadedSoundBank]
+ * via [SampleBankAudioEngine] or the procedural [EngineAudioSynthesizer] fallback.
  */
 class EngineAudioPlayer {
-    private val synthesizer = EngineAudioSynthesizer()
+    private val sampleEngine = SampleBankAudioEngine()
+    private val synthEngine = EngineAudioSynthesizer()
     private val running = AtomicBoolean(false)
 
     @Volatile
@@ -21,6 +22,9 @@ class EngineAudioPlayer {
 
     @Volatile
     private var currentProfile: EngineProfile = EngineProfile.V8_MUSCLE
+
+    @Volatile
+    private var activeSoundBank: LoadedSoundBank? = null
 
     @Volatile
     private var masterVolume: Float = 0.85f
@@ -38,6 +42,13 @@ class EngineAudioPlayer {
         currentProfile = profile
     }
 
+    fun setSoundBank(bank: LoadedSoundBank?) {
+        activeSoundBank = bank
+        if (bank != null) {
+            currentProfile = bank.descriptor.engineProfile
+        }
+    }
+
     fun setVolume(volume: Float) {
         masterVolume = volume.coerceIn(0f, 1f)
     }
@@ -45,7 +56,8 @@ class EngineAudioPlayer {
     fun start() {
         if (!running.compareAndSet(false, true)) return
 
-        synthesizer.reset()
+        sampleEngine.reset()
+        synthEngine.reset()
 
         audioThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -67,12 +79,12 @@ class EngineAudioPlayer {
     }
 
     private fun runAudioLoop() {
-        val sampleRate = synthesizer.sampleRate
+        val sampleRate = SampleBankAudioEngine.DEFAULT_SAMPLE_RATE
         val minBufBytes = AudioTrack.getMinBufferSize(
             sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(CHUNK_SAMPLES * 2 * 2)
+        ).coerceAtLeast(CHUNK_FRAMES * 4 * 2)
 
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -85,7 +97,7 @@ class EngineAudioPlayer {
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
@@ -93,19 +105,37 @@ class EngineAudioPlayer {
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
 
-        val pcmBuffer = ShortArray(CHUNK_SAMPLES)
+        val stereoBuffer = ShortArray(CHUNK_FRAMES * 2)
+        val monoScratch = ShortArray(CHUNK_FRAMES)
 
         try {
             track.play()
             while (running.get()) {
-                synthesizer.render(
-                    buffer = pcmBuffer,
-                    sampleCount = CHUNK_SAMPLES,
-                    state = latestState,
-                    profile = currentProfile,
-                    masterVolume = masterVolume
-                )
-                val written = track.write(pcmBuffer, 0, CHUNK_SAMPLES, AudioTrack.WRITE_BLOCKING)
+                val bank = activeSoundBank
+                if (bank != null) {
+                    sampleEngine.renderStereo(
+                        buffer = stereoBuffer,
+                        frameCount = CHUNK_FRAMES,
+                        bank = bank,
+                        state = latestState,
+                        masterVolume = masterVolume
+                    )
+                } else {
+                    synthEngine.render(
+                        buffer = monoScratch,
+                        sampleCount = CHUNK_FRAMES,
+                        state = latestState,
+                        profile = currentProfile,
+                        masterVolume = masterVolume
+                    )
+                    for (i in 0 until CHUNK_FRAMES) {
+                        val s = monoScratch[i]
+                        stereoBuffer[i * 2] = s
+                        stereoBuffer[i * 2 + 1] = s
+                    }
+                }
+
+                val written = track.write(stereoBuffer, 0, stereoBuffer.size, AudioTrack.WRITE_BLOCKING)
                 if (written < 0) {
                     break
                 }
@@ -122,7 +152,7 @@ class EngineAudioPlayer {
     }
 
     companion object {
-        // 256 samples @ 44.1 kHz ≈ 5.8 ms per chunk
-        private const val CHUNK_SAMPLES = 256
+        // 256 stereo frames @ 44.1 kHz ≈ 5.8 ms per chunk
+        private const val CHUNK_FRAMES = 256
     }
 }

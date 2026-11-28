@@ -1,0 +1,20 @@
+{
+  "id": "nissan_gtr",
+  "name": "Nissan GT-R R35",
+  "subtitle": "Samples Reais V6 Biturbo • BOV",
+  "idleRpm": 850,
+  "redlineRpm": 7100,
+  "shiftUpRpmLight": 2700,
+  "shiftUpRpmHard": 6800,
+  "shiftDownRpm": 1950,
+  "gearRatios": [3.45, 2.22, 1.58, 1.22, 0.96, 0.77],
+  "finalDrive": 3.70,
+  "hasTurbo": true,
+  "exhaustPopIntensity": 0.70,
+  "deHissCutoffHz": 7200,
+  "onLoad": [
+    {"rpm": 1150, "file": "on/1150.wav"},
+    {"rpm": 4600, "file": "on/4600.wav"}
+  ],
+  "offLoad": []
+}

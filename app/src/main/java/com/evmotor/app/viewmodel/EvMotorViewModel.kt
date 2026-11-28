@@ -1,9 +1,13 @@
 package com.evmotor.app.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.evmotor.app.audio.EngineAudioPlayer
+import com.evmotor.app.audio.SoundPackDescriptor
+import com.evmotor.app.audio.SoundPackRepository
+import com.evmotor.app.audio.SoundPackSource
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
 import com.evmotor.app.model.ShifterPosition
@@ -16,12 +20,15 @@ import com.evmotor.app.obd.ObdReadMode
 import com.evmotor.app.obd.PairedBtDevice
 import com.evmotor.app.physics.VirtualCarSimulator
 import com.evmotor.app.physics.VirtualEnginePhysics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class DataSourceMode(val label: String) {
     SIMULATOR("Simulador"),
@@ -32,10 +39,23 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     private val physics = VirtualEnginePhysics(EngineProfile.V8_MUSCLE)
     private val simulator = VirtualCarSimulator()
     private val audioPlayer = EngineAudioPlayer()
+    private val soundPackRepo = SoundPackRepository(application)
     private val obdManager = ObdBluetoothManager(application, viewModelScope)
 
     private val _dataSourceMode = MutableStateFlow(DataSourceMode.SIMULATOR)
     val dataSourceMode: StateFlow<DataSourceMode> = _dataSourceMode.asStateFlow()
+
+    private val _soundPacks = MutableStateFlow<List<SoundPackDescriptor>>(emptyList())
+    val soundPacks: StateFlow<List<SoundPackDescriptor>> = _soundPacks.asStateFlow()
+
+    private val _selectedPack = MutableStateFlow<SoundPackDescriptor?>(null)
+    val selectedPack: StateFlow<SoundPackDescriptor?> = _selectedPack.asStateFlow()
+
+    private val _isLoadingPack = MutableStateFlow(false)
+    val isLoadingPack: StateFlow<Boolean> = _isLoadingPack.asStateFlow()
+
+    private val _importMessage = MutableStateFlow<String?>(null)
+    val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
 
     private val _selectedProfile = MutableStateFlow(EngineProfile.V8_MUSCLE)
     val selectedProfile: StateFlow<EngineProfile> = _selectedProfile.asStateFlow()
@@ -78,11 +98,86 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     val latestFramesById: StateFlow<Map<Int, CanFrame>> = obdManager.latestFramesById
     val debugLogs: StateFlow<List<String>> = obdManager.debugLogs
 
+    private var packLoadJob: Job? = null
+
     init {
-        audioPlayer.setProfile(_selectedProfile.value)
         audioPlayer.setVolume(_masterVolume.value)
         refreshPairedDevices()
+        initSoundPacks()
         startPhysicsLoop()
+    }
+
+    private fun initSoundPacks() {
+        val available = soundPackRepo.listPacks()
+        _soundPacks.value = available
+        val initial = available.firstOrNull { it.id == "gt_sport_pro" } ?: available.firstOrNull()
+        if (initial != null) {
+            selectSoundPack(initial)
+        }
+    }
+
+    fun selectSoundPack(pack: SoundPackDescriptor) {
+        _selectedPack.value = pack
+        _selectedProfile.value = pack.engineProfile
+        physics.setProfile(pack.engineProfile)
+        audioPlayer.setProfile(pack.engineProfile)
+
+        packLoadJob?.cancel()
+        if (pack.sourceType == SoundPackSource.SYNTH_FALLBACK) {
+            audioPlayer.setSoundBank(null)
+            _isLoadingPack.value = false
+            return
+        }
+
+        _isLoadingPack.value = true
+        packLoadJob = viewModelScope.launch {
+            val loadedBank = withContext(Dispatchers.IO) {
+                soundPackRepo.loadBank(pack)
+            }
+            if (_selectedPack.value?.id == pack.id) {
+                audioPlayer.setSoundBank(loadedBank)
+                _isLoadingPack.value = false
+            }
+        }
+    }
+
+    fun importSoundPackZip(uri: Uri, displayNameHint: String?) {
+        _isLoadingPack.value = true
+        _importMessage.value = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                soundPackRepo.importZip(uri, displayNameHint)
+            }
+            result.onSuccess { imported ->
+                val updatedList = soundPackRepo.listPacks()
+                _soundPacks.value = updatedList
+                val match = updatedList.firstOrNull { it.id == imported.id } ?: imported
+                selectSoundPack(match)
+                _importMessage.value = "Sound Pack '${imported.name}' importado (${imported.totalWavCount} WAVs)!"
+            }.onFailure { err ->
+                _isLoadingPack.value = false
+                _importMessage.value = "Erro ao importar ZIP: ${err.message}"
+            }
+        }
+    }
+
+    fun deleteUserPack(pack: SoundPackDescriptor) {
+        if (pack.sourceType != SoundPackSource.USER_IMPORTED) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                soundPackRepo.deleteUserPack(pack.id)
+            }
+            val updatedList = soundPackRepo.listPacks()
+            _soundPacks.value = updatedList
+            if (_selectedPack.value?.id == pack.id) {
+                updatedList.firstOrNull()?.let(::selectSoundPack)
+            }
+            _importMessage.value = "Sound Pack '${pack.name}' removido."
+        }
+    }
+
+    fun dismissImportMessage() {
+        _importMessage.value = null
     }
 
     private fun startPhysicsLoop() {
@@ -116,12 +211,6 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
             _simBrake.value = 0f
             _simShifter.value = ShifterPosition.DRIVE
         }
-    }
-
-    fun selectProfile(profile: EngineProfile) {
-        _selectedProfile.value = profile
-        physics.setProfile(profile)
-        audioPlayer.setProfile(profile)
     }
 
     fun toggleAudio() {

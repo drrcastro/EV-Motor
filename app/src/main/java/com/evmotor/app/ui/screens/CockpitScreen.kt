@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
@@ -31,9 +34,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,8 +61,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.evmotor.app.audio.SoundPackDescriptor
+import com.evmotor.app.audio.SoundPackSource
 import com.evmotor.app.model.EngineProfile
 import com.evmotor.app.model.EngineState
 import com.evmotor.app.model.ShifterPosition
@@ -72,6 +80,10 @@ import kotlin.math.sin
 fun CockpitScreen(
     engineState: EngineState,
     selectedProfile: EngineProfile,
+    soundPacks: List<SoundPackDescriptor>,
+    selectedPack: SoundPackDescriptor?,
+    isLoadingPack: Boolean,
+    importMessage: String?,
     dataSourceMode: DataSourceMode,
     obdState: ObdConnectionState,
     canHz: Int,
@@ -81,7 +93,10 @@ fun CockpitScreen(
     simBrake: Float,
     simShifter: ShifterPosition,
     onSelectDataSource: (DataSourceMode) -> Unit,
-    onSelectProfile: (EngineProfile) -> Unit,
+    onSelectSoundPack: (SoundPackDescriptor) -> Unit,
+    onImportSoundPackClick: () -> Unit,
+    onDeleteSoundPack: (SoundPackDescriptor) -> Unit,
+    onDismissImportMessage: () -> Unit,
     onToggleAudio: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleManualMode: (Boolean) -> Unit,
@@ -157,7 +172,6 @@ fun CockpitScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Telemetry bars
                 TelemetryBar(
                     label = "Acelerador",
                     valueText = "${engineState.throttlePercent.roundToInt()}%",
@@ -292,20 +306,93 @@ fun CockpitScreen(
             }
         }
 
-        // Engine Profile Selector
-        Text(
-            text = "Perfil de Motor",
-            style = MaterialTheme.typography.titleSmall,
-            color = EvColors.TextMuted
-        )
+        // Sound Packs (Multi-Sample WAV + Import .zip)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Sound Packs (Multi-Sample)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EvColors.TextMuted
+                )
+                if (isLoadingPack) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = EvColors.SecondaryCyan
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onImportSoundPackClick,
+                border = BorderStroke(1.dp, EvColors.SecondaryCyan),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FileUpload,
+                    contentDescription = null,
+                    tint = EvColors.SecondaryCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Importar .zip",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EvColors.SecondaryCyan
+                )
+            }
+        }
+
+        if (!importMessage.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = EvColors.SurfaceVariant,
+                border = BorderStroke(1.dp, EvColors.SecondaryCyan.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = importMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EvColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismissImportMessage,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Fechar",
+                            tint = EvColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            EngineProfile.ALL.forEach { profile ->
-                val isSelected = profile.id == selectedProfile.id
+            soundPacks.forEach { pack ->
+                val isSelected = pack.id == selectedPack?.id
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isSelected) EvColors.PrimaryOrange.copy(alpha = 0.16f) else EvColors.Surface,
@@ -314,21 +401,64 @@ fun CockpitScreen(
                         color = if (isSelected) EvColors.PrimaryOrange else EvColors.Border
                     ),
                     modifier = Modifier
-                        .width(175.dp)
-                        .clickable { onSelectProfile(profile) }
+                        .width(195.dp)
+                        .clickable { onSelectSoundPack(pack) }
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (pack.sourceType == SoundPackSource.SYNTH_FALLBACK) {
+                                    EvColors.SurfaceVariant
+                                } else {
+                                    EvColors.SecondaryCyan.copy(alpha = 0.16f)
+                                }
+                            ) {
+                                Text(
+                                    text = pack.badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (pack.sourceType == SoundPackSource.SYNTH_FALLBACK) {
+                                        EvColors.TextMuted
+                                    } else {
+                                        EvColors.SecondaryCyan
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            if (pack.sourceType == SoundPackSource.USER_IMPORTED) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remover",
+                                    tint = EvColors.TextMuted,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onDeleteSoundPack(pack) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
                         Text(
-                            text = profile.name,
+                            text = pack.name,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (isSelected) EvColors.PrimaryOrange else EvColors.TextPrimary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = profile.subtitle,
+                            text = pack.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = EvColors.TextMuted,
-                            maxLines = 2
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -421,7 +551,6 @@ private fun TachometerGauge(
             val startAngle = 140f
             val totalSweep = 260f
 
-            // Background track
             drawArc(
                 color = EvColors.SurfaceVariant,
                 startAngle = startAngle,
@@ -432,7 +561,6 @@ private fun TachometerGauge(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
-            // Redline zone (last 15%)
             val redlineSweep = totalSweep * 0.15f
             drawArc(
                 color = EvColors.Redline.copy(alpha = 0.35f),
@@ -444,7 +572,6 @@ private fun TachometerGauge(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
-            // Active RPM sweep
             val activeColor = when {
                 rpmFraction > 0.88f -> EvColors.Redline
                 rpmFraction > 0.68f -> EvColors.PrimaryOrange
@@ -462,7 +589,6 @@ private fun TachometerGauge(
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
 
-            // Tick marks
             val radius = diameter / 2f
             val center = Offset(topLeft.x + radius, topLeft.y + radius)
             val ticks = 8
@@ -602,7 +728,6 @@ private fun SimulatorControlsCard(
                 }
             }
 
-            // Hold-to-rev / pedal buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -652,7 +777,6 @@ private fun SimulatorControlsCard(
                 }
             }
 
-            // Fine sliders for steady cruising
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "Pedal ${throttle.roundToInt()}%",

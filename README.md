@@ -1,23 +1,34 @@
 # EV Motor — Simulador de Motor para Nissan Leaf ZE1
 
-Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétrico num carro com som de motor e caixa de velocidades virtual em tempo real, lendo **velocidade**, **posição do pedal do acelerador**, **travão** e **alavanca** diretamente do barramento **CAR-CAN** de um **Nissan Leaf ZE1** através de um adaptador OBD2 Bluetooth **Vgate iCar Pro 2S**.
+Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétrico num carro com som de motor multi-sample (nível jogo de corrida) e caixa de velocidades virtual em tempo real, lendo **velocidade**, **posição do pedal do acelerador**, **travão** e **alavanca** diretamente do barramento **CAR-CAN** de um **Nissan Leaf ZE1** através de um adaptador OBD2 Bluetooth **Vgate iCar Pro 2S**.
 
 ---
 
 ## Funcionalidades
 
+- **Motor de Áudio Multi-Sample Estéreo (On-Load / Off-Load):**
+  - Mistura contínua por faixas de RPM com *crossfade* de potência constante (`cos / sin`) e interpolação cúbica de Hermite a 44.1 kHz.
+  - **GT Sport PRO (embutido):** 29 loops reais separados em **On-Load** (escape) + **Off-Load** (admissão/motor) + *one-shots* de abertura de borboleta e corte no *redline*.
+  - **Mustang V8**, **Porsche 911**, **Nissan GT-R R35** (samples reais) + **EV Futurista** (turbina).
+  - **Importador de Sound Packs (`.zip`):** importa qualquer pack personalizado de loops `.wav` diretamente no telemóvel.
 - **Cockpit com Conta-Rotações Dinâmico:** RPM virtuais, mudança atual (`P / R / N / 1..6`), velocidade, barra de acelerador, travão e pressão de turbo.
-- **4 Perfis de Motor Sintetizados em Tempo Real (baixa latência via `AudioTrack`):**
-  - **V8 Muscle** (6.2L Cross-Plane, som grave pulsante e *burbles* em desaceleração)
-  - **4 Cil. Turbo** (2.0T com assobio de turbo)
-  - **V10 F1** (agudo até 9000 RPM, caixa de 7 velocidades)
-  - **EV Futurista** (turbina harmónica)
 - **Caixa Virtual Automática ou Manual:** passagens de caixa com corte breve (*shift cut*) e *rev-match* nas reduções.
 - **Simulador Integrado:** permite testar e afinar o som em casa sem estar ligado ao carro.
 - **Driver Nissan Leaf ZE1 + Vgate iCar Pro 2S:**
   - Escuta passiva filtrada (`ATSP6`, `ATCF 080`, `ATCM 4FB`, `ATMA`) para alta fluidez ou modo alternado completo (`ATCRA`).
   - Comando integrado para desativar o *deep sleep* do iCar Pro 2S (`ATPP 0E SV 7A`).
   - Ecrã **CAN Debug** com sniffer ao vivo e descodificação dos frames em tempo real.
+
+---
+
+## Como criar e importar um Sound Pack personalizado (`.zip`)
+
+Podes importar um `.zip` diretamente no botão **Importar .zip** no Cockpit:
+1. **Automático (sem `pack.json`):** coloca ficheiros `.wav` com a RPM no nome, por exemplo:
+   - `on/1200.wav`, `on/2500.wav`, `on/5000.wav` (aceleração / escape)
+   - `off/1200.wav`, `off/2500.wav`, `off/5000.wav` (desaceleração / admissão — opcional)
+   - `throttle_open.wav`, `redline.wav` (opcionais)
+2. **Com `pack.json`:** inclui um manifesto JSON com `name`, `idleRpm`, `redlineRpm`, `onLoad`, `offLoad`, `gearRatios`, etc. (podes exportar bancos gratuitos no PC usando o *Engine Simulator* + `engine-sim-unity-audio`).
 
 ---
 
