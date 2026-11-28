@@ -10,9 +10,9 @@ Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétr
   - Mistura contínua por faixas de RPM com *crossfade* de potência constante (`cos / sin`), normalização RMS por banda, *overlap-add* sem cliques nos loops e interpolação cúbica de Hermite a 44.1 kHz.
   - **DSP estilo jogo de corrida:** EQ Low-Shelf de graves de escape (95 Hz), filtro dinâmico ressonante da borboleta de admissão, arranque com motor de arranque (*starter crank* + *cold-start flare*), *DSG upshift bang*, *pops & bangs* multi-estalido e *reverb* estéreo de cabine/escape.
   - **Modos de Escape (`Normal` / `Sport` / `Race`):** ajusta corpo grave, abertura de admissão, agressividade das passagens e *pops & bangs*.
-  - **GT Sport PRO (embutido):** 29 loops reais separados em **On-Load** (escape) + **Off-Load** (admissão/motor) + *one-shots* de abertura de borboleta e corte no *redline*.
-  - **Mustang V8**, **Porsche 911**, **Nissan GT-R R35** (samples reais) + **EV Futurista** (turbina).
-  - **Importador de Sound Packs (`.zip`):** importa qualquer pack personalizado de loops `.wav` diretamente no telemóvel.
+  - **GT Sport PRO (embutido):** 32 ficheiros reais a 16-bit separados em **On-Load** (escape) + **Off-Load** (admissão/motor) + *one-shots* de abertura de borboleta, corte no *redline* e *burble* real.
+  - **EV Futurista** (turbina harmónica leve).
+  - **Importador de Sound Packs (`.zip`):** importa qualquer pack personalizado de loops `.wav` de 16-bit (incluindo bancos gerados com o *Engine Simulator*) diretamente no telemóvel.
 - **Cockpit com Conta-Rotações Dinâmico:** RPM virtuais, mudança atual (`P / R / N / 1..6`), velocidade, barra de acelerador, travão e pressão de turbo.
 - **Caixa Virtual Automática ou Manual:** passagens de caixa com corte breve (*shift cut*) e *rev-match* nas reduções.
 - **Simulador Integrado:** permite testar e afinar o som em casa sem estar ligado ao carro.
