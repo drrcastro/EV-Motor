@@ -15,11 +15,10 @@ Aplicação Android (Kotlin + Jetpack Compose) que transforma um veículo elétr
   - **Importador de Sound Packs (`.zip`):** importa qualquer pack personalizado de loops `.wav` de 16-bit (incluindo bancos gerados com o *Engine Simulator*) diretamente no telemóvel.
 - **Cockpit com Conta-Rotações Dinâmico:** RPM virtuais, mudança atual (`P / R / N / 1..6`), velocidade, barra de acelerador, travão e pressão de turbo.
 - **Caixa Virtual Automática ou Manual:** passagens de caixa com corte breve (*shift cut*) e *rev-match* nas reduções.
-- **Simulador Integrado:** permite testar e afinar o som em casa sem estar ligado ao carro.
-- **Driver Nissan Leaf ZE1 + Vgate iCar Pro 2S:**
-  - Escuta passiva filtrada (`ATSP6`, `ATCF 080`, `ATCM 4FB`, `ATMA`) para alta fluidez ou modo alternado completo (`ATCRA`).
-  - Comando integrado para desativar o *deep sleep* do iCar Pro 2S (`ATPP 0E SV 7A`).
-  - Ecrã **CAN Debug** com sniffer ao vivo e descodificação dos frames em tempo real.
+- **3 Modos de Telemetria:**
+  - **Simulador:** pedais no ecrã para testar em casa sem estar ligado ao carro.
+  - **Sensores (GPS + Acelerómetro 100 Hz):** funciona em **qualquer EV sem OBD2**! Funde a força G longitudinal a 100 Hz com correção GPS a 1 Hz, filtro anti-lombas/curvas, *ZUPT* nos semáforos e botão **"Calibrar Frente"**.
+  - **OBD2 Leaf ZE1 (+ Fusão Híbrida opcional):** leitura passiva CAR-CAN a 500 kbps no Vgate iCar Pro 2S (`0x180`, `0x284`, `0x292`, `0x421`), com fusão opcional do acelerómetro para eliminar qualquer *lag* em adaptadores mais lentos.
 
 ---
 

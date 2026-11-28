@@ -100,6 +100,30 @@ fun EvMotorApp(
         }
     }
 
+    val requiredLocationPermissions = remember {
+        arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+    }
+
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            requiredLocationPermissions.any {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        )
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasLocationPermission = results.values.any { it }
+        if (hasLocationPermission) {
+            vm.onLocationPermissionGranted()
+        }
+    }
+
     val zipPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -119,6 +143,9 @@ fun EvMotorApp(
     val isAudioRunning by vm.isAudioRunning.collectAsState()
     val masterVolume by vm.masterVolume.collectAsState()
     val exhaustMode by vm.exhaustMode.collectAsState()
+    val sensorSnapshot by vm.sensorSnapshot.collectAsState()
+    val maxAccelG by vm.maxAccelG.collectAsState()
+    val hybridObdAccelEnabled by vm.hybridObdAccelEnabled.collectAsState()
     val speedScale by vm.speedScale.collectAsState()
     val obdReadMode by vm.obdReadMode.collectAsState()
     val pairedDevices by vm.pairedDevices.collectAsState()
@@ -212,10 +239,25 @@ fun EvMotorApp(
                 isAudioRunning = isAudioRunning,
                 masterVolume = masterVolume,
                 exhaustMode = exhaustMode,
+                sensorSnapshot = sensorSnapshot,
+                maxAccelG = maxAccelG,
+                hasLocationPermission = hasLocationPermission,
+                hybridObdAccelEnabled = hybridObdAccelEnabled,
                 simThrottle = simThrottle,
                 simBrake = simBrake,
                 simShifter = simShifter,
-                onSelectDataSource = vm::setDataSourceMode,
+                onSelectDataSource = { mode ->
+                    vm.setDataSourceMode(mode)
+                    if (mode == com.evmotor.app.viewmodel.DataSourceMode.SENSORS_GPS && !hasLocationPermission) {
+                        locationPermissionLauncher.launch(requiredLocationPermissions)
+                    }
+                },
+                onRequestLocationPermission = {
+                    locationPermissionLauncher.launch(requiredLocationPermissions)
+                },
+                onCalibrateSensors = vm::startSensorCalibration,
+                onInvertSensorAxis = vm::toggleSensorInvertAxis,
+                onMaxAccelGChange = vm::setMaxAccelG,
                 onSelectSoundPack = vm::selectSoundPack,
                 onImportSoundPackClick = {
                     zipPickerLauncher.launch(
@@ -246,12 +288,14 @@ fun EvMotorApp(
                 pairedDevices = pairedDevices,
                 readMode = obdReadMode,
                 speedScale = speedScale,
+                hybridAccelEnabled = hybridObdAccelEnabled,
                 onRequestPermissions = { permissionLauncher.launch(requiredBtPermissions) },
                 onRefreshDevices = vm::refreshPairedDevices,
                 onConnectDevice = vm::connectObdDevice,
                 onDisconnect = vm::disconnectObd,
                 onReadModeChange = vm::setObdReadMode,
                 onSpeedScaleChange = vm::setSpeedScale,
+                onHybridAccelChange = vm::setHybridObdAccelEnabled,
                 onDisableDeepSleep = vm::disableVgateDeepSleep,
                 modifier = Modifier.padding(innerPadding)
             )

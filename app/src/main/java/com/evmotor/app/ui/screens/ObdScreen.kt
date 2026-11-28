@@ -28,6 +28,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,12 +55,14 @@ fun ObdScreen(
     pairedDevices: List<PairedBtDevice>,
     readMode: ObdReadMode,
     speedScale: Float,
+    hybridAccelEnabled: Boolean,
     onRequestPermissions: () -> Unit,
     onRefreshDevices: () -> Unit,
     onConnectDevice: (PairedBtDevice) -> Unit,
     onDisconnect: () -> Unit,
     onReadModeChange: (ObdReadMode) -> Unit,
     onSpeedScaleChange: (Float) -> Unit,
+    onHybridAccelChange: (Boolean) -> Unit,
     onDisableDeepSleep: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -279,6 +283,42 @@ fun ObdScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Hybrid OBD2 + Accelerometer Fusion
+        Card(
+            colors = CardDefaults.cardColors(containerColor = EvColors.Surface),
+            border = BorderStroke(1.dp, EvColors.Border),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Fusão Híbrida (OBD2 + Acelerómetro)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "Usa o acelerómetro a 100 Hz para eliminar atrasos de adaptadores OBD2 lentos e detetar travagem por força G no modo rápido.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EvColors.TextMuted
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = hybridAccelEnabled,
+                    onCheckedChange = onHybridAccelChange,
+                    colors = SwitchDefaults.colors(checkedTrackColor = EvColors.SecondaryCyan)
+                )
             }
         }
 

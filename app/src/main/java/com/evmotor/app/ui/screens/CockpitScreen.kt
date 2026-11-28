@@ -71,6 +71,7 @@ import com.evmotor.app.model.EngineState
 import com.evmotor.app.model.ExhaustMode
 import com.evmotor.app.model.ShifterPosition
 import com.evmotor.app.obd.ObdConnectionState
+import com.evmotor.app.sensors.SensorFusionSnapshot
 import com.evmotor.app.ui.theme.EvColors
 import com.evmotor.app.viewmodel.DataSourceMode
 import kotlin.math.cos
@@ -91,10 +92,18 @@ fun CockpitScreen(
     isAudioRunning: Boolean,
     masterVolume: Float,
     exhaustMode: ExhaustMode,
+    sensorSnapshot: SensorFusionSnapshot,
+    maxAccelG: Float,
+    hasLocationPermission: Boolean,
+    hybridObdAccelEnabled: Boolean,
     simThrottle: Float,
     simBrake: Float,
     simShifter: ShifterPosition,
     onSelectDataSource: (DataSourceMode) -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onCalibrateSensors: () -> Unit,
+    onInvertSensorAxis: () -> Unit,
+    onMaxAccelGChange: (Float) -> Unit,
     onSelectSoundPack: (SoundPackDescriptor) -> Unit,
     onImportSoundPackClick: () -> Unit,
     onDeleteSoundPack: (SoundPackDescriptor) -> Unit,
@@ -120,10 +129,15 @@ fun CockpitScreen(
         // Source selector + status badge
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 DataSourceMode.entries.forEach { mode ->
                     val selected = mode == dataSourceMode
                     FilterChip(
@@ -132,7 +146,8 @@ fun CockpitScreen(
                         label = {
                             Text(
                                 text = mode.label,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -146,7 +161,9 @@ fun CockpitScreen(
             ObdMiniBadge(
                 dataSourceMode = dataSourceMode,
                 obdState = obdState,
-                canHz = canHz
+                canHz = canHz,
+                hasGpsFix = sensorSnapshot.hasGpsFix,
+                hybridObdAccelEnabled = hybridObdAccelEnabled
             )
         }
 
@@ -507,16 +524,32 @@ fun CockpitScreen(
             }
         }
 
-        // Built-in Simulator Controls (only shown in Simulator mode)
-        if (dataSourceMode == DataSourceMode.SIMULATOR) {
-            SimulatorControlsCard(
-                throttle = simThrottle,
-                brake = simBrake,
-                shifter = simShifter,
-                onThrottleChange = onSimThrottleChange,
-                onBrakeChange = onSimBrakeChange,
-                onShifterChange = onSimShifterChange
-            )
+        // Built-in Simulator Controls or Phone Sensor Controls
+        when (dataSourceMode) {
+            DataSourceMode.SIMULATOR -> {
+                SimulatorControlsCard(
+                    throttle = simThrottle,
+                    brake = simBrake,
+                    shifter = simShifter,
+                    onThrottleChange = onSimThrottleChange,
+                    onBrakeChange = onSimBrakeChange,
+                    onShifterChange = onSimShifterChange
+                )
+            }
+
+            DataSourceMode.SENSORS_GPS -> {
+                SensorControlsCard(
+                    snapshot = sensorSnapshot,
+                    maxAccelG = maxAccelG,
+                    hasLocationPermission = hasLocationPermission,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    onCalibrate = onCalibrateSensors,
+                    onInvertAxis = onInvertSensorAxis,
+                    onMaxAccelGChange = onMaxAccelGChange
+                )
+            }
+
+            DataSourceMode.OBD2_LEAF -> Unit
         }
     }
 }
@@ -525,11 +558,16 @@ fun CockpitScreen(
 private fun ObdMiniBadge(
     dataSourceMode: DataSourceMode,
     obdState: ObdConnectionState,
-    canHz: Int
+    canHz: Int,
+    hasGpsFix: Boolean,
+    hybridObdAccelEnabled: Boolean
 ) {
     val (dotColor, text) = when {
         dataSourceMode == DataSourceMode.SIMULATOR -> EvColors.SecondaryCyan to "SIM 100 Hz"
-        obdState == ObdConnectionState.CONNECTED -> EvColors.GreenOk to "CAN ${canHz} Hz"
+        dataSourceMode == DataSourceMode.SENSORS_GPS ->
+            if (hasGpsFix) EvColors.GreenOk to "GPS + G" else EvColors.AmberWarn to "Acel. G"
+        obdState == ObdConnectionState.CONNECTED ->
+            EvColors.GreenOk to if (hybridObdAccelEnabled) "CAN+G ${canHz}Hz" else "CAN ${canHz} Hz"
         obdState == ObdConnectionState.CONNECTING || obdState == ObdConnectionState.INITIALIZING ->
             EvColors.AmberWarn to "A ligar..."
         obdState == ObdConnectionState.ERROR -> EvColors.Redline to "Erro OBD"
@@ -713,6 +751,168 @@ private fun TelemetryBar(
             color = color,
             trackColor = EvColors.SurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun SensorControlsCard(
+    snapshot: SensorFusionSnapshot,
+    maxAccelG: Float,
+    hasLocationPermission: Boolean,
+    onRequestLocationPermission: () -> Unit,
+    onCalibrate: () -> Unit,
+    onInvertAxis: () -> Unit,
+    onMaxAccelGChange: (Float) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = EvColors.Surface),
+        border = BorderStroke(1.dp, EvColors.Border),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Sensores do Telemóvel (GPS + G)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = when {
+                        snapshot.isCalibrating -> EvColors.AmberWarn.copy(alpha = 0.2f)
+                        snapshot.isCalibrated -> EvColors.GreenOk.copy(alpha = 0.2f)
+                        else -> EvColors.SurfaceVariant
+                    }
+                ) {
+                    Text(
+                        text = when {
+                            snapshot.isCalibrating -> "Acelera a direito..."
+                            snapshot.isCalibrated -> "Calibrado"
+                            else -> "Padrão (Suporte)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            snapshot.isCalibrating -> EvColors.AmberWarn
+                            snapshot.isCalibrated -> EvColors.GreenOk
+                            else -> EvColors.TextMuted
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (!hasLocationPermission) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EvColors.AmberWarn.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, EvColors.AmberWarn),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Autoriza o GPS para corrigir a velocidade.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EvColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onRequestLocationPermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = EvColors.AmberWarn)
+                        ) {
+                            Text("Autorizar", color = EvColors.Background, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (snapshot.hasGpsFix) {
+                        "GPS: %.0f km/h (±%.0fm)".format(snapshot.gpsSpeedKmh, snapshot.gpsAccuracyM)
+                    } else {
+                        "GPS: à procura de sinal..."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = EvColors.TextMuted
+                )
+                Text(
+                    text = "Força G: %+.2f g".format(snapshot.forwardAccelG),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = if (snapshot.forwardAccelG >= 0f) EvColors.SecondaryCyan else EvColors.Redline
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCalibrate,
+                    border = BorderStroke(1.dp, EvColors.SecondaryCyan),
+                    modifier = Modifier.weight(1.3f)
+                ) {
+                    Text(
+                        text = if (snapshot.isCalibrating) "A calibrar..." else "Calibrar Frente",
+                        color = EvColors.SecondaryCyan,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onInvertAxis,
+                    border = BorderStroke(1.dp, EvColors.Border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (snapshot.axisInverted) "Eixo: Invertido" else "Inverter (±)",
+                        color = EvColors.TextPrimary
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Fundo %.2fg".format(maxAccelG),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(86.dp)
+                )
+                Slider(
+                    value = maxAccelG,
+                    onValueChange = onMaxAccelGChange,
+                    valueRange = 0.22f..0.65f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = EvColors.SecondaryCyan,
+                        activeTrackColor = EvColors.SecondaryCyan
+                    )
+                )
+            }
+
+            Text(
+                text = "Fixa o telemóvel num suporte firme. Toca em 'Calibrar Frente' e faz um arranque curto a direito para alinhar ao teu suporte.",
+                style = MaterialTheme.typography.bodySmall,
+                color = EvColors.TextMuted
+            )
+        }
     }
 }
 

@@ -21,6 +21,8 @@ import com.evmotor.app.obd.ObdReadMode
 import com.evmotor.app.obd.PairedBtDevice
 import com.evmotor.app.physics.VirtualCarSimulator
 import com.evmotor.app.physics.VirtualEnginePhysics
+import com.evmotor.app.sensors.PhoneSensorManager
+import com.evmotor.app.sensors.SensorFusionSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,7 +35,8 @@ import kotlinx.coroutines.withContext
 
 enum class DataSourceMode(val label: String) {
     SIMULATOR("Simulador"),
-    OBD2_LEAF("OBD2 Leaf ZE1")
+    SENSORS_GPS("Sensores"),
+    OBD2_LEAF("OBD2 Leaf")
 }
 
 class EvMotorViewModel(application: Application) : AndroidViewModel(application) {
@@ -42,6 +45,7 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     private val audioPlayer = EngineAudioPlayer()
     private val soundPackRepo = SoundPackRepository(application)
     private val obdManager = ObdBluetoothManager(application, viewModelScope)
+    private val phoneSensorManager = PhoneSensorManager(application)
 
     private val _dataSourceMode = MutableStateFlow(DataSourceMode.SIMULATOR)
     val dataSourceMode: StateFlow<DataSourceMode> = _dataSourceMode.asStateFlow()
@@ -93,6 +97,14 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
 
     private val _logPaused = MutableStateFlow(false)
     val logPaused: StateFlow<Boolean> = _logPaused.asStateFlow()
+
+    private val _hybridObdAccelEnabled = MutableStateFlow(true)
+    val hybridObdAccelEnabled: StateFlow<Boolean> = _hybridObdAccelEnabled.asStateFlow()
+
+    private val _maxAccelG = MutableStateFlow(0.38f)
+    val maxAccelG: StateFlow<Float> = _maxAccelG.asStateFlow()
+
+    val sensorSnapshot: StateFlow<SensorFusionSnapshot> = phoneSensorManager.snapshot
 
     val obdConnectionState: StateFlow<ObdConnectionState> = obdManager.connectionState
     val connectedDeviceName: StateFlow<String?> = obdManager.connectedDeviceName
@@ -192,9 +204,19 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
                 val dtSec = ((nowNs - lastTimeNs) / 1_000_000_000.0).toFloat().coerceIn(0.002f, 0.05f)
                 lastTimeNs = nowNs
 
+                val nowMs = System.currentTimeMillis()
                 val telemetry = when (_dataSourceMode.value) {
-                    DataSourceMode.SIMULATOR -> simulator.step(dtSec, System.currentTimeMillis())
-                    DataSourceMode.OBD2_LEAF -> obdManager.telemetry.value
+                    DataSourceMode.SIMULATOR -> simulator.step(dtSec, nowMs)
+                    DataSourceMode.SENSORS_GPS -> phoneSensorManager.step(dtSec, nowMs).telemetry
+                    DataSourceMode.OBD2_LEAF -> {
+                        val obd = obdManager.telemetry.value
+                        if (_hybridObdAccelEnabled.value) {
+                            val ageMs = if (obd.timestampMs > 0L) (nowMs - obd.timestampMs).coerceAtLeast(0L) else 999L
+                            phoneSensorManager.fuseWithObd(obd, ageMs, dtSec, nowMs)
+                        } else {
+                            obd
+                        }
+                    }
                 }
 
                 val nextState = physics.step(telemetry, dtSec)
@@ -215,6 +237,46 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
             _simBrake.value = 0f
             _simShifter.value = ShifterPosition.DRIVE
         }
+        updateSensorRegistration()
+    }
+
+    private fun updateSensorRegistration() {
+        when (_dataSourceMode.value) {
+            DataSourceMode.SIMULATOR -> phoneSensorManager.stop()
+            DataSourceMode.SENSORS_GPS -> phoneSensorManager.start(needGps = true)
+            DataSourceMode.OBD2_LEAF -> {
+                if (_hybridObdAccelEnabled.value) {
+                    phoneSensorManager.start(needGps = false)
+                } else {
+                    phoneSensorManager.stop()
+                }
+            }
+        }
+    }
+
+    fun onLocationPermissionGranted() {
+        if (_dataSourceMode.value == DataSourceMode.SENSORS_GPS) {
+            phoneSensorManager.start(needGps = true)
+        }
+    }
+
+    fun startSensorCalibration() {
+        phoneSensorManager.startCalibration()
+    }
+
+    fun toggleSensorInvertAxis() {
+        phoneSensorManager.toggleInvertAxis()
+    }
+
+    fun setMaxAccelG(g: Float) {
+        val clamped = g.coerceIn(0.22f, 0.65f)
+        _maxAccelG.value = clamped
+        phoneSensorManager.setMaxAccelG(clamped)
+    }
+
+    fun setHybridObdAccelEnabled(enabled: Boolean) {
+        _hybridObdAccelEnabled.value = enabled
+        updateSensorRegistration()
     }
 
     fun toggleAudio() {
@@ -277,7 +339,7 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
     fun isBluetoothEnabled(): Boolean = obdManager.isBluetoothEnabled()
 
     fun connectObdDevice(device: PairedBtDevice) {
-        _dataSourceMode.value = DataSourceMode.OBD2_LEAF
+        setDataSourceMode(DataSourceMode.OBD2_LEAF)
         obdManager.connect(device.address, device.name)
     }
 
@@ -311,6 +373,7 @@ class EvMotorViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         audioPlayer.stop()
+        phoneSensorManager.stop()
         obdManager.disconnect()
         super.onCleared()
     }
