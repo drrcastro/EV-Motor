@@ -28,12 +28,14 @@ data class SoundPackDescriptor(
     val offLoadEntries: List<SampleEntry> = emptyList(),
     val throttleOpenPath: String? = null,
     val redlinePath: String? = null,
+    val burblePath: String? = null,
     val deHissCutoffHz: Float = 0f
 ) {
     val totalWavCount: Int
         get() = onLoadEntries.size + offLoadEntries.size +
             (if (throttleOpenPath != null) 1 else 0) +
-            (if (redlinePath != null) 1 else 0)
+            (if (redlinePath != null) 1 else 0) +
+            (if (burblePath != null) 1 else 0)
 
     val hasDualLoadLayers: Boolean
         get() = onLoadEntries.isNotEmpty() && offLoadEntries.isNotEmpty()
@@ -41,7 +43,7 @@ data class SoundPackDescriptor(
     val badgeLabel: String
         get() = when (sourceType) {
             SoundPackSource.SYNTH_FALLBACK -> "SYNTH"
-            SoundPackSource.USER_IMPORTED -> "CUSTOM ${totalWavCount} WAV"
+            SoundPackSource.USER_IMPORTED -> "CUSTOM $totalWavCount WAV"
             SoundPackSource.ASSET -> if (totalWavCount >= 10) "$totalWavCount WAV" else "REAL WAV"
         }
 }
@@ -57,5 +59,6 @@ class LoadedSoundBank(
     val onLoadClips: List<LoadedSampleClip>,
     val offLoadClips: List<LoadedSampleClip>,
     val throttleOpenClip: LoadedSampleClip?,
-    val redlineClip: LoadedSampleClip?
+    val redlineClip: LoadedSampleClip?,
+    val burbleClip: LoadedSampleClip? = null
 )

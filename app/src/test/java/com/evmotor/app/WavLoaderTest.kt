@@ -12,15 +12,21 @@ import kotlin.math.sin
 class WavLoaderTest {
 
     @Test
-    fun decodeBytes_parses16BitMonoWavAndTrimsSeamlessOverlap() {
-        val wav = buildTestWav(sampleRate = 32000, channels = 1, bitsPerSample = 16, frames = 1200)
-        val decoded = WavLoader.decodeBytes(wav, loopable = true)
+    fun decodeBytes_parses16BitMonoWavAndTrimsOnlyWhenSeamIsRough() {
+        // 4.25 cycles -> rough seam (ends near +peak while start is 0) -> overlap-add trims 100 samples
+        val roughWav = buildTestWav(sampleRate = 32000, channels = 1, bitsPerSample = 16, frames = 1200, freqHz = 113.333)
+        val decodedRough = WavLoader.decodeBytes(roughWav, loopable = true)
 
-        assertEquals(32000, decoded.sampleRate)
-        assertEquals(16, decoded.bitsPerSample)
-        assertEquals(1000, decoded.samples.size) // 1200 - (1200 / 6) overlap-add trim
-        val peak = decoded.samples.maxOf { abs(it) }
+        assertEquals(32000, decodedRough.sampleRate)
+        assertEquals(16, decodedRough.bitsPerSample)
+        assertEquals(1100, decodedRough.samples.size)
+        val peak = decodedRough.samples.maxOf { abs(it) }
         assertTrue("Expected non-zero RMS-normalized peak, got $peak", peak in 0.25f..1.0f)
+
+        // Exact integer-cycle seamless wave (4 cycles in 1280 samples @ 32000 Hz = 100 Hz) -> untouched length
+        val cleanWav = buildTestWav(sampleRate = 32000, channels = 1, bitsPerSample = 16, frames = 1280, freqHz = 100.0)
+        val decodedClean = WavLoader.decodeBytes(cleanWav, loopable = true)
+        assertEquals(1280, decodedClean.samples.size)
     }
 
     @Test
@@ -39,7 +45,8 @@ class WavLoaderTest {
         sampleRate: Int,
         channels: Int,
         bitsPerSample: Int,
-        frames: Int
+        frames: Int,
+        freqHz: Double = 120.0
     ): ByteArray {
         val bytesPerSample = bitsPerSample / 8
         val dataSize = frames * channels * bytesPerSample
@@ -72,7 +79,7 @@ class WavLoaderTest {
         writeIntLE(dataSize)
 
         for (i in 0 until frames) {
-            val s = sin(2.0 * PI * 120.0 * i / sampleRate.toDouble())
+            val s = sin(2.0 * PI * freqHz * i / sampleRate.toDouble())
             for (ch in 0 until channels) {
                 if (bitsPerSample == 16) {
                     writeShortLE((s * 24000.0).toInt())

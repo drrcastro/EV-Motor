@@ -1,7 +1,7 @@
 {
   "id": "gt_sport_pro",
   "name": "GT Sport PRO",
-  "subtitle": "29 Samples Reais • Escape + Admissão",
+  "subtitle": "32 Samples Reais • Escape + Admissão",
   "idleRpm": 1050,
   "redlineRpm": 8600,
   "shiftUpRpmLight": 3100,
@@ -14,6 +14,7 @@
   "deHissCutoffHz": 0,
   "throttleOpen": "throttle_open.wav",
   "redline": "redline.wav",
+  "burble": "burble.wav",
   "onLoad": [
     {"rpm": 1144, "file": "on/1144.wav"},
     {"rpm": 2258, "file": "on/2258.wav"},

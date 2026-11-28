@@ -82,8 +82,9 @@ class SampleBankAudioEngineTest {
             descriptor = descriptor,
             onLoadClips = listOf(makeClip(1500f, 80.0), makeClip(4500f, 220.0)),
             offLoadClips = listOf(makeClip(1500f, 60.0), makeClip(4500f, 170.0)),
-            throttleOpenClip = null,
-            redlineClip = null
+            throttleOpenClip = makeClip(1000f, 110.0),
+            redlineClip = null,
+            burbleClip = makeClip(2500f, 95.0)
         )
     }
 }

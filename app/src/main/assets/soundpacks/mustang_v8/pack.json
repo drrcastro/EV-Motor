@@ -12,11 +12,11 @@
   "hasTurbo": false,
   "exhaustPopIntensity": 0.85,
   "deHissCutoffHz": 6800,
+  "burble": "burble.wav",
   "onLoad": [
-    {"rpm": 950, "file": "on/1100.wav"},
-    {"rpm": 2250, "file": "on/4200.wav"}
+    {"rpm": 2200, "file": "on/4200.wav"}
   ],
   "offLoad": [
-    {"rpm": 950, "file": "on/1100.wav"}
+    {"rpm": 1500, "file": "on/1100.wav"}
   ]
 }

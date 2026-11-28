@@ -17,7 +17,7 @@ data class DecodedWav(
 
 /**
  * Decodes RIFF/WAVE streams (PCM 8/16/24-bit and IEEE Float 32-bit, mono or stereo)
- * into RMS-matched mono [-1f, 1f] float loops with true overlap-add seamless looping
+ * into RMS-matched mono [-1f, 1f] float loops with conditional overlap-add seamless looping
  * and optional de-hiss filtering for 8-bit clips.
  */
 object WavLoader {
@@ -131,7 +131,7 @@ object WavLoader {
             applyGentleLowPass(mono, sampleRate, deHissCutoffHz)
         }
 
-        normalizeRms(mono, targetRms = 0.25f)
+        normalizeRms(mono, targetRms = 0.24f)
 
         val finalSamples = if (loopable && mono.size > 512) {
             makeSeamlessLoop(mono)
@@ -171,10 +171,6 @@ object WavLoader {
         }
     }
 
-    /**
-     * Equalizes perceptual loudness across RPM bands so crossfading between clips
-     * never dips or swells in volume, with soft saturation peak protection.
-     */
     private fun normalizeRms(samples: FloatArray, targetRms: Float) {
         var sumSq = 0.0
         for (s in samples) {
@@ -192,7 +188,7 @@ object WavLoader {
             if (a > peak) peak = a
         }
 
-        if (peak > 0.94f) {
+        if (peak > 0.95f) {
             for (i in samples.indices) {
                 samples[i] = tanh(samples[i].toDouble()).toFloat().coerceIn(-0.98f, 0.98f)
             }
@@ -200,11 +196,14 @@ object WavLoader {
     }
 
     /**
-     * True overlap-add loop shortening: crossfades the tail into the head with equal-power
-     * cos/sin weights and trims the overlapped tail so it never plays twice or clicks.
+     * Conditional overlap-add loop shortening: only blends & trims if the clip isn't already
+     * cleanly cut at a zero-crossing (seam > 0.03), avoiding phase smearing on clean recordings.
      */
     private fun makeSeamlessLoop(samples: FloatArray): FloatArray {
-        val fadeLen = min(2048, samples.size / 6)
+        val seamDiff = abs(samples[0] - samples[samples.lastIndex])
+        if (seamDiff <= 0.03f) return samples
+
+        val fadeLen = min(768, samples.size / 12)
         if (fadeLen < 32) return samples
         val n = samples.size
         val startTail = n - fadeLen

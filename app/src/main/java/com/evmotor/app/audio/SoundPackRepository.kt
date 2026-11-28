@@ -48,6 +48,7 @@ object SoundPackManifestParser {
         val offEntries = parseEntryList(obj.optJSONArray("offLoad"))
         val throttleOpen = obj.optString("throttleOpen", "").ifBlank { null }
         val redline = obj.optString("redline", "").ifBlank { null }
+        val burble = obj.optString("burble", "").ifBlank { null }
 
         val profile = EngineProfile.V8_MUSCLE.copy(
             id = id,
@@ -75,6 +76,7 @@ object SoundPackManifestParser {
             offLoadEntries = offEntries,
             throttleOpenPath = throttleOpen,
             redlinePath = redline,
+            burblePath = burble,
             deHissCutoffHz = deHissCutoffHz
         )
     }
@@ -89,6 +91,7 @@ object SoundPackManifestParser {
         val offList = mutableListOf<SampleEntry>()
         var throttleOpenPath: String? = null
         var redlinePath: String? = null
+        var burblePath: String? = null
 
         for (rawPath in relativeWavPaths) {
             val path = rawPath.replace('\\', '/')
@@ -103,6 +106,10 @@ object SoundPackManifestParser {
                 }
                 fileName.contains("redline") || fileName.contains("limiter") -> {
                     redlinePath = path
+                    continue
+                }
+                fileName.contains("burble") || fileName.contains("pop") || fileName.contains("crackle") -> {
+                    burblePath = path
                     continue
                 }
             }
@@ -160,6 +167,7 @@ object SoundPackManifestParser {
             offLoadEntries = sortedOff,
             throttleOpenPath = throttleOpenPath,
             redlinePath = redlinePath,
+            burblePath = burblePath,
             deHissCutoffHz = 0f
         )
     }
@@ -181,6 +189,7 @@ object SoundPackManifestParser {
         root.put("deHissCutoffHz", descriptor.deHissCutoffHz.toDouble())
         if (descriptor.throttleOpenPath != null) root.put("throttleOpen", descriptor.throttleOpenPath)
         if (descriptor.redlinePath != null) root.put("redline", descriptor.redlinePath)
+        if (descriptor.burblePath != null) root.put("burble", descriptor.burblePath)
         root.put("gearRatios", JSONArray(p.gearRatios.map { it.toDouble() }))
         root.put("onLoad", entriesToJson(descriptor.onLoadEntries))
         root.put("offLoad", entriesToJson(descriptor.offLoadEntries))
@@ -339,6 +348,16 @@ class SoundPackRepository(private val context: Context) {
                 null
             }
         }
+        val burbleClip = descriptor.burblePath?.let { path ->
+            try {
+                openPackStream(descriptor, path).use { stream ->
+                    val decoded = WavLoader.decode(stream, loopable = false, deHissCutoffHz = descriptor.deHissCutoffHz)
+                    LoadedSampleClip(2500f, decoded.samples, decoded.sampleRate)
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         if (onClips.isEmpty() && offClips.isEmpty()) return null
 
@@ -347,7 +366,8 @@ class SoundPackRepository(private val context: Context) {
             onLoadClips = onClips,
             offLoadClips = offClips,
             throttleOpenClip = throttleOpenClip,
-            redlineClip = redlineClip
+            redlineClip = redlineClip,
+            burbleClip = burbleClip
         )
     }
 
